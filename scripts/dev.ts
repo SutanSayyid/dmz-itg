@@ -1,6 +1,6 @@
 /**
  * Start the apps for local development.  Usage:  npm run dev
- * Admin UI: http://localhost:5173 (proxies /api to admin-api on 127.0.0.1:8001).
+ * Admin UI: http://localhost:5173 (proxies /api to admin-api on 127.0.0.1:8001). Data API: http://127.0.0.1:8000.
  * Needs `npm run infra:up` first (Postgres + Keycloak). Ctrl+C stops everything.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 const apps = [
   { name: 'admin-api', workspace: '@igw/admin-api' },
   { name: 'admin-web', workspace: '@igw/admin-web' },
+  { name: 'data-api', workspace: '@igw/data-api' },
 ];
 
 const children: ChildProcess[] = [];

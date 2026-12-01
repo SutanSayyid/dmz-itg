@@ -1,0 +1,227 @@
+import { randomUUID } from 'node:crypto';
+import helmet from '@fastify/helmet';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import type { Pool } from 'pg';
+import {
+  DATASET_NAME,
+  DATASET_QUERIES,
+  DEFAULT_PAGE_SIZE,
+  KEY_PATTERN,
+  MAX_PAGE_SIZE,
+  decodeCursor,
+  encodeCursor,
+  verifyApiKey,
+  writeAudit,
+  type VerifiedKey,
+} from '@igw/core';
+import type { DataConfig } from './config';
+
+/**
+ * The DMZ-facing read API (DESIGN 5, ADR-0002). Separate app, separate DB
+ * role (igw_data), no cookies, no CORS, no admin routes (S26).
+ *
+ * Order of checks for /v1/datasets*: key (401) -> rate limit (429) ->
+ * dataset exists (404) -> scope (403) -> input (400) -> data.
+ */
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    apiKey: VerifiedKey | null;
+    auditDataset: string | null;
+    auditRows: number;
+  }
+}
+
+export interface DataAppDeps {
+  config: DataConfig;
+  pool: Pool;
+  logStream?: NodeJS.WritableStream;
+  /** Tests only (S20). Never used by server.ts. */
+  extraRoutes?: (app: FastifyInstance) => void;
+}
+
+const UNAUTHORIZED = 'Missing or invalid API key.';
+
+function sendError(reply: FastifyReply, request: FastifyRequest, status: number, code: string, message: string) {
+  return reply.code(status).send({ error: { code, message, request_id: request.id } });
+}
+
+/** Bearer token from Authorization, or null. Only the Authorization header is accepted. */
+function presentedKey(request: FastifyRequest): string | null {
+  const h = request.headers.authorization;
+  if (typeof h !== 'string') return null;
+  const m = /^Bearer ([^\s]{1,200})$/.exec(h);
+  return m ? m[1]! : null;
+}
+
+/** Safe to log: the public prefix of a well-formed key, never the secret. */
+function prefixOf(key: string | null): string | null {
+  const m = key ? KEY_PATTERN.exec(key) : null;
+  return m ? `igw_${m[1]}_${m[2]}` : null;
+}
+
+export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> {
+  const { config, pool } = deps;
+
+  const app = Fastify({
+    logger: {
+      level: 'info',
+      ...(deps.logStream ? { stream: deps.logStream } : {}),
+      redact: {
+        paths: ['req.headers.authorization', 'req.headers["x-api-key"]', 'req.headers.cookie'],
+        censor: '[redacted]',
+      },
+      serializers: {
+        req: (req: FastifyRequest) => ({ id: req.id, method: req.method, url: req.url }),
+      },
+    },
+    genReqId: () => randomUUID(),
+    trustProxy: config.trustProxy,
+    bodyLimit: 1024 * 1024,
+    connectionTimeout: 10_000,
+    requestTimeout: 10_000,
+  });
+
+  app.decorateRequest('apiKey', null);
+  app.decorateRequest('auditDataset', null);
+  app.decorateRequest('auditRows', 0);
+
+  await app.register(helmet, {
+    contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    referrerPolicy: { policy: 'no-referrer' },
+  });
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+  });
+
+  app.setErrorHandler((err: { statusCode?: number }, request, reply) => {
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) request.log.error({ err }, 'unhandled error');
+    return sendError(reply, request, status, status === 500 ? 'internal' : 'bad_request', status === 500 ? 'Something went wrong.' : 'The request was not valid.');
+  });
+  app.setNotFoundHandler((request, reply) => sendError(reply, request, 404, 'not_found', 'Not found.'));
+
+  // Audit every data API call after the response (US-09): prefix, product, endpoint, dataset, status, rows, latency, IP.
+  app.addHook('onResponse', async (request, reply) => {
+    if (!request.url.startsWith('/v1/datasets')) return;
+    try {
+      await writeAudit(pool, {
+        actorType: 'key',
+        actorId: request.apiKey?.prefix ?? prefixOf(presentedKey(request)) ?? 'anonymous',
+        action: 'api.request',
+        ...(request.auditDataset ? { targetType: 'dataset', targetId: request.auditDataset } : {}),
+        ip: request.ip,
+        details: {
+          ...(request.apiKey ? { product_id: request.apiKey.productId } : {}),
+          method: request.method,
+          endpoint: request.routeOptions.url ?? 'unknown',
+          status: reply.statusCode,
+          rows: request.auditRows,
+          latency_ms: Math.round(reply.elapsedTime),
+        },
+      });
+    } catch (err) {
+      request.log.error({ err }, 'audit write failed');
+    }
+  });
+
+  /** Key check + per-key rate limit, for every /v1/datasets* route. */
+  async function authenticate(request: FastifyRequest, reply: FastifyReply) {
+    const verified = await verifyApiKey(pool, config.pepper, presentedKey(request));
+    if (!verified) {
+      reply.header('WWW-Authenticate', 'Bearer');
+      return sendError(reply, request, 401, 'unauthorized', UNAUTHORIZED);
+    }
+    request.apiKey = verified;
+
+    const { rows } = await pool.query<{ count: number; limit: number; retry_after: number }>(
+      `WITH w AS (
+         INSERT INTO rate_limit_windows (api_key_id, window_start, count)
+         VALUES ($1, date_trunc('minute', now()), 1)
+         ON CONFLICT (api_key_id, window_start) DO UPDATE SET count = rate_limit_windows.count + 1
+         RETURNING count
+       )
+       SELECT w.count, p.rate_limit_per_min AS limit,
+              ceil(extract(epoch FROM date_trunc('minute', now()) + interval '1 minute' - now()))::int AS retry_after
+         FROM w, products p WHERE p.id = $2`,
+      [verified.apiKeyId, verified.productId],
+    );
+    const r = rows[0]!;
+    if (r.count > r.limit) {
+      reply.header('Retry-After', String(Math.max(1, r.retry_after)));
+      return sendError(reply, request, 429, 'rate_limited', 'Too many requests for this key. Retry after the time in Retry-After.');
+    }
+    // Throttled bookkeeping: at most one write per key per minute.
+    await pool.query(
+      `UPDATE api_keys SET last_used_at = now()
+        WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')`,
+      [verified.apiKeyId],
+    );
+    if (r.count === 1) {
+      await pool.query(`DELETE FROM rate_limit_windows WHERE api_key_id = $1 AND window_start < now() - interval '5 minutes'`, [verified.apiKeyId]);
+    }
+  }
+
+  /** Datasets this product may read: scoped AND in the DB allowlist AND known to this code. */
+  async function readable(productScopes: string[]): Promise<{ name: string; description: string; columns: readonly string[] }[]> {
+    const { rows } = await pool.query<{ name: string; description: string }>('SELECT name, description FROM datasets ORDER BY name');
+    return rows
+      .filter((d) => DATASET_QUERIES[d.name] && productScopes.includes(`read:dataset.${d.name}`))
+      .map((d) => ({ name: d.name, description: d.description, columns: DATASET_QUERIES[d.name]!.columns }));
+  }
+
+  app.get('/v1/health', (_request, reply) => reply.send({ status: 'ok' }));
+
+  app.get('/v1/datasets', { preHandler: authenticate }, async (request) => {
+    const list = await readable(request.apiKey!.scopes);
+    request.auditRows = list.length;
+    return { datasets: list };
+  });
+
+  app.get<{ Params: { name: string }; Querystring: Record<string, string | undefined> }>(
+    '/v1/datasets/:name',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const name = request.params.name;
+      const query = DATASET_NAME.test(name) ? DATASET_QUERIES[name] : undefined;
+      const listed = query ? (await pool.query('SELECT 1 FROM datasets WHERE name = $1', [name])).rowCount : 0;
+      if (!query || !listed) return sendError(reply, request, 404, 'not_found', 'Not found.');
+      request.auditDataset = name;
+      if (!request.apiKey!.scopes.includes(`read:dataset.${name}`)) {
+        return sendError(reply, request, 403, 'forbidden', 'This key is not allowed to read this dataset.');
+      }
+
+      const { page_size, cursor, ...rest } = request.query;
+      if (Object.keys(rest).length > 0) return sendError(reply, request, 400, 'bad_request', 'Unknown query parameter.');
+      let size = DEFAULT_PAGE_SIZE;
+      if (page_size !== undefined) {
+        if (!/^[0-9]{1,6}$/.test(page_size) || Number(page_size) < 1 || Number(page_size) > MAX_PAGE_SIZE) {
+          return sendError(reply, request, 400, 'bad_request', `page_size must be a whole number from 1 to ${MAX_PAGE_SIZE}.`);
+        }
+        size = Number(page_size);
+      }
+      let after = 0n;
+      if (cursor !== undefined) {
+        const decoded = decodeCursor(cursor);
+        if (decoded === null) return sendError(reply, request, 400, 'bad_request', 'Invalid cursor.');
+        after = decoded;
+      }
+
+      const { rows } = await pool.query<Record<string, unknown> & { row_id: string }>(query.sql, [after.toString(), size + 1]);
+      const page = rows.slice(0, size);
+      const last = page.at(-1);
+      request.auditRows = page.length;
+      return {
+        dataset: name,
+        columns: query.columns,
+        // Only allowlisted columns leave the API (S9); row_id stays internal.
+        rows: page.map((r) => Object.fromEntries(query.columns.map((c) => [c, r[c]]))),
+        next_cursor: rows.length > size && last ? encodeCursor(last.row_id) : null,
+      };
+    },
+  );
+
+  deps.extraRoutes?.(app);
+  return app;
+}

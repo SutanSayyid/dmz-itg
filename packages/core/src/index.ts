@@ -26,3 +26,12 @@ export {
   type VerifiedKey,
 } from './keys';
 export * from './schemas';
+export {
+  DATASET_NAME,
+  DATASET_QUERIES,
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  decodeCursor,
+  encodeCursor,
+  type DatasetQuery,
+} from './datasets';

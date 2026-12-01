@@ -50,7 +50,9 @@ Key flows:
 | products | Registered products | id (uuid), name (unique), owner_email, environment, description, rate_limit_per_min, created_by, created_at, disabled_at | Low |
 | api_keys | Key metadata + hash | id (uuid), product_id, key_id (public, unique, indexed), prefix, key_hash (bytea), label, status (active/rotating/revoked/expired), expires_at, created_by, created_at, last_used_at, revoked_by, revoked_at, revoke_reason | High (hash) |
 | product_scopes | Which datasets a product may read | product_id, scope, granted_by, granted_at | Medium |
-| datasets | Allowlist of readable datasets (seeded from config) | name, source_view, columns (json), description | Low |
+| datasets | Allowlist of readable datasets: curated (seeded by migration) or published by an admin (ADR-0012) | name, source_view, columns (json), description, kind, source_landing_table, column_kinds, created_by, created_at | Low |
+| landing_tables | What the puller last loaded into landing (catalog for publishing, ADR-0012) | landing_table, product_id, connector_id, source_table, columns (json), row_count, run_id, loaded_at | Low |
+| published.rows | Rows of published datasets, refreshed after each pull (ADR-0012) | dataset, row_id, data (jsonb) | As the source |
 | connectors | Pull sources | id, product_id, host, port, database, username, password_encrypted (bytea), tables (json), schedule_minutes, enabled | High |
 | connector_runs | Puller history | id, connector_id, started_at, finished_at, status, rows_copied, error_message (sanitised) | Low |
 | audit_events | Append-only audit log | id, at, actor_type (admin/key/system), actor_id, action, target_type, target_id, ip, details (json, no secrets) | Medium |
@@ -79,7 +81,8 @@ All paths below are prefixed with `/api`. `/health`; `/auth/login`, `/auth/callb
 `/products/{id}/scopes` (GET, PUT);
 `/products/{id}/connector` (GET, PUT), `/connectors/{id}/run` (POST), `/connectors/{id}/runs` (GET);
 `/datasets` (GET); `/audit` (GET, `product_id`, `limit`), `/audit.csv` (GET, Phase 5); `/overview` (GET);
-`/explore/datasets` (GET), `/explore/query` (POST, viewer+), `/explore/sql` (POST, admin only) (Phase 6, ADR-0011).
+`/explore/datasets` (GET), `/explore/query` (POST, viewer+), `/explore/sql` (POST, admin only) (Phase 6, ADR-0011);
+`/landing-tables` (GET), `/datasets` (POST, publish), `/datasets/{name}/unpublish` (POST) (Phase 6b, ADR-0012).
 All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 6. API key design (ADR-0004)

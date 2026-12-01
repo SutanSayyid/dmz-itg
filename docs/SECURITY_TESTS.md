@@ -46,3 +46,4 @@ Each line should also exist as an automated test in tests/security/ (Claude writ
 - [ ] S27 Structured queries: unknown columns, operators or parameters and badly typed values are 400; values are bind parameters, never SQL text; results match an owner-computed answer for every filter shape.
 - [ ] S28 SQL console: viewers get 403; as admin, admin tables, writes, DDL, chained statements, data-modifying CTEs, role changes, file reads and long queries are all refused; results are capped at 1,000 rows; every attempt is audited.
 - [ ] S29 App logins: the setup helper refuses to leave an app or reader login with superuser, createrole, createdb, replication or bypassrls.
+- [ ] S30 Published datasets: only admins publish/unpublish; only catalogued, publishable, ticked columns are exposed; a product needs the scope; data/explorer roles cannot write published rows; curated datasets cannot be deleted; unpublish removes rows and every grant; all audited.

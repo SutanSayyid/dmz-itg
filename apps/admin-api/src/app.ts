@@ -218,7 +218,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         actorId: claims.username,
         action: 'auth.login_denied',
         ip: request.ip,
-        details: { reason: 'not in an admin or viewer group' },
+        // Which check failed, without recording the email itself here.
+        details: {
+          reason:
+            config.roles.source === 'groups'
+              ? 'not in an admin or viewer group'
+              : !claims.emailVerified
+                ? 'email not verified by the sign-in provider'
+                : 'email not on ROLE_ADMIN_EMAILS or ROLE_VIEWER_EMAILS',
+        },
       });
       return reply.redirect('/no-access', 302);
     }

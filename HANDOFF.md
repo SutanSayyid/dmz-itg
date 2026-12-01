@@ -1,55 +1,61 @@
 # Handoff   2026-12-01   by builder (+ Claude)
 
 ## Goal of this session
-Run the MVP end to end on Vercel + Neon, then add querying: admins and viewers can explore a dataset before a key is issued, and products and dashboards use the same query with their key.
+1. Fix the cloud sign-in error.
+2. Add GitHub sign-in.
+3. Phase 6b: publish pulled product data as datasets that other products and dashboards can query with a key.
 
 ## Done
-- **Live on Vercel** at https://dmz-itg.vercel.app with services `web` (/), `api` (/api/*), `data` (/v1/*) and an internal `puller`, all on Neon. Verified live:
-  - The data API with a key gives 200, and 403 for an ungranted dataset.
-  - Run now goes admin-api → binding → puller and copies 500 rows into Neon landing.
-  - A revoked key gives 401.
-- **Neon Auth login chain is live**: /api/auth/login → Neon Auth → our sign-in page (GitHub/Google). Waiting on your real Google email in `ROLE_ADMIN_EMAILS` (see Broken or risky).
-- **Phase 6a, querying (ADR-0011):**
-  - **Data API structured queries:**
-    - Filters: `f.<col>=a,b`, `f.<col>.gte|lte=`.
-    - Grouped mode: `group_by`, `sum|avg|min|max`, `count=1`, `order_by`, `limit` (at most 1,000).
-    - Columns come from a code allowlist; values are bind parameters.
-  - **Explore screen** (Datasets → Explore), for admins and viewers:
-    - Query builder, single-series bar chart and result table.
-    - The exact `/v1` URL and a curl line to copy into a product or dashboard.
-  - **SQL console** (admins only):
-    - One read-only SELECT as `igw_explorer_app`, which can read curated data only.
-    - 5 s limit and 1,000-row cap; the connection is thrown away after each statement.
-    - Every attempt is audited.
-  - Verified live on Vercel: the preview rows equal the data API rows for the copied URL with a key; admin tables, writes and role switching are refused; audit entries are written.
-- **Bugs found and fixed this session:**
-  - Filters on the data API used the wrong `$n` placeholder. Every filtered call failed; it was found in the browser check. A new end-to-end test compares every filter shape with an owner-computed answer.
-  - On Neon the app-login setup failed on re-run, because a non-superuser owner may not restate NOSUPERUSER. Logins are now created unprivileged and their attributes checked afterwards (test S29).
-- 137 tests passing locally (Docker); lint and type checks clean.
+- **Sign-in fixed (live):**
+  - Cause: Neon Auth only accepts the client secret in the Authorization header (`client_secret_basic`); our OIDC library sent it in the form body, so every Google sign-in ended in "Sign-in failed or expired".
+  - Fixed and deployed. A test with a stand-in issuer fails without the fix and passes with it.
+  - Your sign-ins at 08:13 and 08:16 UTC then passed Neon Auth but were refused as "not on the admin list" (see Broken or risky).
+- **Clearer audit on refused sign-ins:** they now record which check failed (unverified email vs not on the list) and the OAuth error code.
+- **Phase 6b, publish pulled data (ADR-0012), live on Vercel:**
+  - **Catalog:** the puller records every table it loads (`landing_tables`).
+  - **Publish (admins only):** Datasets → "Publish pulled table" → pick a pulled table, tick the columns to expose (none by default; binary and JSON can't be ticked), name it, Publish. A pull starts and fills the rows; every later pull refreshes them.
+  - **Read:** the dataset is on the allowlist like the curated ones. Grant it to a product on its Datasets tab, then the product reads it at `/v1/datasets/<name>` with filters, group by and sums. Explore and the SQL console work on it too.
+  - **Unpublish:** type the name to confirm. The rows and every product's grant are removed. Curated datasets can't be removed, even by an admin database role.
+  - **Live check on Vercel + Neon:**
+    - A pull of 500 rows; the catalog lists the columns with kinds; publish → refresh run succeeded.
+    - A key without the scope gets 403. With the scope, grouped totals equal the product database's own answer, and the unticked `order_id` never appears.
+    - Explore works. Unpublish → 404, and both actions are audited.
+- **Test fixes:** S17 could move the audit ID sequence backwards (floating-point `log()`), which made 19 tests fail on repeated runs. Now exact.
+- 145 tests passing locally (Docker), plus lint, type checks and build.
 
 ## Not done / in progress
-- **Phase 6b, publish pulled data as datasets:** an admin picks a landing table and columns, and the puller materialises it into a `published` schema readable by the data API and Explore. Explore today covers the curated datasets only. Needs review: it adds dataset rows created at runtime (ADR-0011).
+- **GitHub sign-in:** Neon has no shared GitHub app, so it needs a GitHub OAuth app you own (steps below). The "Continue with GitHub" button stays on the sign-in page and errors until that is set up.
 - Phase 5: overview 401/403/429 counts, CSV export, CI, review pack.
-- No product "push" API: out of MVP scope (PRD 7) and ruled out by ADR-0005.
-- .env.example is still blocked by the repo's deny rule (EXPLORER_DB_PASSWORD needs adding there).
+- .env.example is still blocked by the repo's deny rule (EXPLORER_DB_PASSWORD needs adding).
 
 ## Decisions made (and why)
-- **Raw SQL is an exception to the "no string-built SQL" rule**, approved by you for admins only. It is safe because the database login cannot read or change anything but curated data, not because the text is checked. Recorded in ADR-0011 and flagged for EA/IT security review. It can be turned off by leaving `EXPLORER_DB_PASSWORD` unset.
-- API keys never get SQL. Products and dashboards use the structured parameters only.
-- Chart colour: advance green stepped to `#6a9a2c` (light) and `#7ab034` (dark) so bars pass 3:1 contrast on the card (checked with a palette validator). The table below the chart carries the same numbers.
-- `scripts/vercel-env.ts` no longer pushes `ROLE_ADMIN_EMAILS` / `ROLE_VIEWER_EMAILS` unless run with `--with-role-lists`. Who is admin is set by a person in Vercel.
-- No new dependencies this session.
+- Published data is copied into the gateway database (one shared `published.rows` table), because the data API cannot reach landing and must not create tables at runtime. Recorded in ADR-0012 for EA review: admins can now add allowlist entries, not only migrations.
+- Values are kept as exact text and cast per column kind on read. New column kinds: date, timestamp, boolean.
+- No new dependencies.
 
 ## Broken or risky right now
-- **`ROLE_ADMIN_EMAILS` on Vercel was overwritten with the dummy placeholder** by an env push this session, before the script was fixed. If you had already put your Google email there, set it again in Vercel (Settings → Environment Variables), then redeploy.
-- Neon branch is named `production`: synthetic data only.
-- The SQL console can keep the database busy for up to 5 s per call (admin-only, audited).
-- The explorer login can see table names in the Postgres catalog (no data). Revisit for production.
+- **You are not an admin yet:** `ROLE_ADMIN_EMAILS` on Vercel still holds the placeholder (overwritten by me earlier). Set it to the Google email you sign in with (Vercel → dmz-itg → Settings → Environment Variables), then redeploy.
+- Publishing a column exposes it to every product later granted that dataset. Leave out personal data (ORG_STANDARDS: personal-data tables must be listed in DATA_CONTRACT.md).
+- Google sign-in uses Neon's shared development app (shows Neon branding). Production needs a company-owned app.
 
 ## Next steps (in order)
-1. You: set `ROLE_ADMIN_EMAILS` to your Google email in Vercel, redeploy, sign in at https://dmz-itg.vercel.app, and try Datasets → Explore.
-2. Confirm Phase 6b (publish pulled landing tables as datasets), then I build it.
-3. Phase 5 (overview counts, CSV export, CI, review pack).
+1. You: set `ROLE_ADMIN_EMAILS`, redeploy, sign in with Google.
+2. You (optional): GitHub sign-in, steps below.
+3. Try it: product → Data pull → Run now; Datasets → Publish pulled table; grant it to another product; Generate key; call the URL Explore shows.
+4. Phase 5.
+
+## GitHub sign-in (your GitHub account, about 5 minutes)
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.
+   - Homepage URL: `https://dmz-itg.vercel.app`
+   - Authorization callback URL: the Neon Auth URL (`OIDC_ISSUER_URL` in Vercel) followed by `/callback/github`.
+2. Copy the Client ID; generate a client secret.
+3. Neon Console → project → Auth → OAuth providers → GitHub → use your own credentials (paste both). Or, from a terminal on your laptop with the Neon CLI:
+
+```bash
+neon neon-auth oauth-provider add --project-id ancient-haze-86663028 --branch production --provider-id github --oauth-client-id <client id> --oauth-client-secret-file <file holding the secret>
+```
+
+4. Your GitHub account's primary email must be verified and on `ROLE_ADMIN_EMAILS`.
 
 ## Commands to verify the current state
 ```bash
@@ -70,8 +76,8 @@ IGW_DB_SOURCE=local npm run dev
 Neon from a machine without port 5432: `npm run neon:setup`.
 
 ## Questions for a human
-- Is a raw SQL console acceptable in production at all, or only in test environments? (ADR-0011)
+- Is a raw SQL console acceptable in production, or only in test environments? (ADR-0011)
+- May admins add datasets from pulled data in production, and should personal-data columns be blocked automatically from DATA_CONTRACT.md? (ADR-0012)
 - Confirm: is IT's on-prem Postgres only the landing zone for data pulled from cloud DBs?
 - Which identity provider will production use?
-- Are Vercel and Neon on the approved list, under company-owned accounts? (ADR-0007)
 - Who in IT owns DMZ placement and the penetration test?

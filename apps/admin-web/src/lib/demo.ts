@@ -6,7 +6,7 @@
  * revoke, allowlisted scopes, rotation grace) so the screens behave honestly.
  * The real build does not include this file.
  */
-import type { ApiKeyMeta, AuditEventView, Dataset, KeyStatus, NewApiKey, Overview, Product } from '@igw/core/schemas';
+import type { ApiKeyMeta, AuditEventView, Connector, ConnectorRun, Dataset, KeyStatus, NewApiKey, Overview, Product } from '@igw/core/schemas';
 import { ApiError, type GatewayApi, type Me, type Role, type ScopeGrant } from './api';
 
 const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -105,7 +105,21 @@ function seed() {
     ev(6 * D, 'admin1', 'product.create', 'product', P.warehouse, { product_id: P.warehouse, name: 'Warehouse Scanner', environment: 'dev' }),
     ev(2 * H, 'admin1', 'key.rotate', 'api_key', k(1).id, { product_id: P.partner, old_prefix: k(1).prefix, new_prefix: k(2).prefix, grace_hours: 24 }),
   ].reverse();
-  return { products, keys, scopes, audit };
+  const connectorId = uuid();
+  const connectors: Connector[] = [
+    {
+      id: connectorId, product_id: P.field, host: 'fieldsales-db.example.internal', port: 5432, database: 'product_a',
+      username: 'product_a_reader', password_set: true, tables: ['orders'], schedule_minutes: 60, enabled: true, ssl: true, updated_at: at(-9 * D),
+    },
+  ];
+  const run = (ago: number, status: ConnectorRun['status'], rows: number, error: string | null = null): ConnectorRun => ({
+    id: uuid(), status, requested_by: 'schedule', started_at: at(-ago), finished_at: at(-ago + 4000), rows_copied: rows,
+    tables_copied: status === 'succeeded' ? [{ table: 'orders', landing_table: 'field_sales_app__orders', rows }] : [], error_message: error,
+  });
+  const runs: Record<string, ConnectorRun[]> = {
+    [connectorId]: [run(20 * 60_000, 'succeeded', 512), run(80 * 60_000, 'succeeded', 509), run(140 * 60_000, 'failed', 0, 'Copy failed: connection timed out'), run(200 * 60_000, 'succeeded', 503)],
+  };
+  return { products, keys, scopes, audit, connectors, runs };
 }
 
 export function createDemoApi(): GatewayApi & { setRole(role: Role): void; role: Role } {
@@ -269,6 +283,42 @@ export function createDemoApi(): GatewayApi & { setRole(role: Role): void; role:
       if (added.length || removed.length) log('scope.update', 'product', productId, { product_id: productId, added, removed });
       return delay(db.scopes.filter((s) => s.product_id === productId).map(grant).sort((a, b) => a.scope.localeCompare(b.scope)));
     },
+    connector: (productId) => delay(db.connectors.find((c) => c.product_id === productId) ?? null),
+    async saveConnector(productId, body) {
+      admin();
+      find(productId);
+      const existing = db.connectors.find((c) => c.product_id === productId);
+      if (!existing && !body.password) throw new ApiError(400, 'invalid', 'A password is required for a new connector', { password: 'Required' });
+      const next: Connector = {
+        id: existing?.id ?? uuid(), product_id: productId, host: body.host, port: body.port ?? 5432, database: body.database,
+        username: body.username, password_set: true, tables: body.tables, schedule_minutes: body.schedule_minutes ?? null,
+        enabled: body.enabled ?? false, ssl: body.ssl ?? true, updated_at: at(0),
+      };
+      db.connectors = [...db.connectors.filter((c) => c.product_id !== productId), next];
+      log(existing ? 'connector.update' : 'connector.create', 'connector', next.id, { product_id: productId, password_changed: Boolean(body.password) });
+      return delay(next);
+    },
+    async runConnector(connectorId) {
+      admin();
+      const c = db.connectors.find((x) => x.id === connectorId);
+      if (!c) throw new ApiError(404, 'not_found', 'Not found');
+      const list = (db.runs[connectorId] ??= []);
+      if (list.some((r) => r.status === 'queued' || r.status === 'running')) throw new ApiError(409, 'run_pending', 'A run is already queued or running');
+      const r: ConnectorRun = { id: uuid(), status: 'queued', requested_by: 'admin1', started_at: at(0), finished_at: null, rows_copied: 0, tables_copied: [], error_message: null };
+      list.unshift(r);
+      log('connector.run_requested', 'connector', connectorId, { product_id: c.product_id });
+      // Simulated puller (preview only): picks the run up, then finishes it.
+      setTimeout(() => (r.status = 'running'), 1500);
+      setTimeout(() => {
+        const slug = find(c.product_id).name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        Object.assign(r, {
+          status: 'succeeded', finished_at: at(0), rows_copied: 500 + Math.floor(Math.random() * 20),
+          tables_copied: c.tables.map((t) => ({ table: t, landing_table: `${slug}__${t}`, rows: 500 })),
+        });
+      }, 4000);
+      return delay(r);
+    },
+    connectorRuns: (connectorId) => delay(db.runs[connectorId] ?? []),
     datasets: () => delay(datasets),
     audit: (productId) => delay(productId ? db.audit.filter((e) => e.details['product_id'] === productId) : db.audit),
   };

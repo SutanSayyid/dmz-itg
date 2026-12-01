@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { databaseUrl, parsePepper, withCredentials } from '@igw/core';
+import { databaseUrl, parseEncryptionKey, parsePepper, withCredentials } from '@igw/core';
 
 /** DB login role for admin-api: member of igw_admin only (see scripts/db-app-users.ts). */
 export const ADMIN_DB_ROLE = 'igw_admin_app';
@@ -10,8 +10,16 @@ export interface AdminConfig {
   publicOrigin: string;
   /** True when publicOrigin is https: Secure cookies, __Host- prefix, HSTS. */
   secure: boolean;
-  oidc: { issuer: URL; clientId: string; clientSecret: string };
+  /** `resource` is sent on authorize and token requests when set (Neon Auth requires it). */
+  oidc: { issuer: URL; clientId: string; clientSecret: string; resource?: string };
   groups: { admin: string; viewer: string };
+  /**
+   * Where roles come from. "groups": the IdP's groups claim (Keycloak, Entra ID).
+   * "emails": allowlists of verified emails, for IdPs that send no groups (Neon Auth).
+   */
+  roles: { source: 'groups' } | { source: 'emails'; admins: Set<string>; viewers: Set<string> };
+  /** AES-256-GCM key for connector passwords (DESIGN 8). */
+  encryptionKey: Buffer;
   sessionIdleSeconds: number;
   sessionMaxSeconds: number;
   trustProxy: boolean;
@@ -35,7 +43,14 @@ const schema = z.object({
   SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24).default(8),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
   API_KEY_PEPPER: z.string().min(1, 'API_KEY_PEPPER is required'),
+  CONNECTOR_ENCRYPTION_KEY: z.string().min(1, 'CONNECTOR_ENCRYPTION_KEY is required'),
+  OIDC_RESOURCE: z.url().optional(),
+  ROLE_SOURCE: z.enum(['groups', 'emails']).default('groups'),
+  ROLE_ADMIN_EMAILS: z.string().default(''),
+  ROLE_VIEWER_EMAILS: z.string().default(''),
 });
+
+const emailList = (s: string) => new Set(s.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): AdminConfig {
   const parsed = schema.safeParse(env);
@@ -58,12 +73,25 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('OIDC_ISSUER_URL must use https unless it is localhost');
   }
 
+  const admins = emailList(e.ROLE_ADMIN_EMAILS);
+  const viewers = emailList(e.ROLE_VIEWER_EMAILS);
+  if (e.ROLE_SOURCE === 'emails' && admins.size === 0) {
+    throw new Error('ROLE_SOURCE=emails needs at least one address in ROLE_ADMIN_EMAILS');
+  }
+
   return {
     port: e.ADMIN_API_PORT,
     publicOrigin: origin.origin,
     secure: origin.protocol === 'https:',
-    oidc: { issuer, clientId: e.OIDC_CLIENT_ID, clientSecret: e.OIDC_CLIENT_SECRET },
+    oidc: {
+      issuer,
+      clientId: e.OIDC_CLIENT_ID,
+      clientSecret: e.OIDC_CLIENT_SECRET,
+      ...(e.OIDC_RESOURCE ? { resource: e.OIDC_RESOURCE } : {}),
+    },
     groups: { admin: e.ADMIN_GROUP, viewer: e.VIEWER_GROUP },
+    roles: e.ROLE_SOURCE === 'emails' ? { source: 'emails', admins, viewers } : { source: 'groups' },
+    encryptionKey: parseEncryptionKey(e.CONNECTOR_ENCRYPTION_KEY),
     sessionIdleSeconds: e.SESSION_IDLE_MINUTES * 60,
     sessionMaxSeconds: e.SESSION_MAX_HOURS * 3600,
     trustProxy: e.TRUST_PROXY === 'true',

@@ -12,6 +12,8 @@ export interface IdClaims {
   sub: string;
   username: string;
   email: string | undefined;
+  /** Only a verified email may grant a role when roles come from email lists. */
+  emailVerified: boolean;
   /** Raw groups claim. Keycloak omits it entirely for a user in no group. */
   groups: unknown;
 }
@@ -46,6 +48,7 @@ export function createOidc(cfg: AdminConfig['oidc']): OidcProvider {
         code_challenge_method: 'S256',
         state,
         nonce,
+        ...(cfg.resource ? { resource: cfg.resource } : {}),
       });
       return { url, state, nonce, codeVerifier };
     },
@@ -57,16 +60,18 @@ export function createOidc(cfg: AdminConfig['oidc']): OidcProvider {
         expectedState: checks.state,
         expectedNonce: checks.nonce,
         idTokenExpected: true,
-      });
+      }, cfg.resource ? { resource: cfg.resource } : undefined);
       const claims = tokens.claims();
       if (!claims) throw new Error('No ID token claims');
       const username = typeof claims['preferred_username'] === 'string' ? claims['preferred_username'] : claims.sub;
       const email = typeof claims['email'] === 'string' ? claims['email'] : undefined;
-      return { sub: claims.sub, username, email, groups: claims['groups'] };
+      return { sub: claims.sub, username, email, emailVerified: claims['email_verified'] === true, groups: claims['groups'] };
     },
 
     async endSessionUrl(postLogoutRedirectUri) {
       const c = await config();
+      // Not every IdP offers RP-initiated logout; then only our session ends.
+      if (!c.serverMetadata().end_session_endpoint) return new URL(postLogoutRedirectUri);
       return client.buildEndSessionUrl(c, {
         client_id: cfg.clientId,
         post_logout_redirect_uri: postLogoutRedirectUri,

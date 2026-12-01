@@ -7,7 +7,7 @@
  */
 import { existsSync } from 'node:fs';
 import pg from 'pg';
-import { databaseUrl, dbSource, describeDbUrl, ensureAppLoginRole, pgConfig, type GroupRole } from '@igw/core';
+import { databaseUrl, dbSource, describeDbUrl, ensureAppLoginRole, ensureReadOnlyLogin, pgConfig, type GroupRole } from '@igw/core';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -38,5 +38,25 @@ try {
   failed = true;
 } finally {
   await client.end().catch(() => undefined);
+}
+
+// The read-only login a pull connector uses on the product database (S25).
+const readerPassword = process.env['PRODUCT_A_READER_PASSWORD'];
+if (readerPassword) {
+  const productUrl = databaseUrl('product_a', 'direct');
+  const product = new pg.Client(pgConfig(productUrl));
+  try {
+    await product.connect();
+    await ensureReadOnlyLogin(product, 'product_a_reader', readerPassword);
+    console.log(`product_a_reader: read-only LOGIN role ready on ${describeDbUrl(productUrl)}`);
+  } catch (err) {
+    console.error(`product_a_reader: ${err instanceof Error ? err.message : String(err)}`);
+    failed = true;
+  } finally {
+    await product.end().catch(() => undefined);
+  }
+} else {
+  console.error('PRODUCT_A_READER_PASSWORD is not set. Run `npm run setup:env -- --add-missing`.');
+  failed = true;
 }
 process.exit(failed ? 1 : 0);

@@ -42,3 +42,23 @@ export async function ensureAppLoginRole(
   ]);
   await client.query(grant.rows[0]!.stmt);
 }
+
+/**
+ * A LOGIN role that can only read tables in `public` (the product side of a
+ * pull connector, ADR-0005). Run as the product database's owner.
+ * Statements are built by Postgres format(%I, %L), not by string concatenation.
+ */
+export async function ensureReadOnlyLogin(client: ClientBase, roleName: string, password: string): Promise<void> {
+  if (!ROLE_NAME.test(roleName)) throw new Error(`Invalid role name: ${roleName}`);
+  if (password.length < 24) throw new Error('Password must be at least 24 characters');
+  const exists = await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [roleName]);
+  const create = exists.rowCount
+    ? 'ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L'
+    : 'CREATE ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L';
+  const one = await client.query<{ stmt: string }>('SELECT format($1, $2::text, $3::text) AS stmt', [create, roleName, password]);
+  await client.query(one.rows[0]!.stmt);
+  for (const tpl of ['GRANT USAGE ON SCHEMA public TO %I', 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO %I']) {
+    const { rows } = await client.query<{ stmt: string }>('SELECT format($1, $2::text) AS stmt', [tpl, roleName]);
+    await client.query(rows[0]!.stmt);
+  }
+}

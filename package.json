@@ -12,6 +12,8 @@
   "scripts": {
     "setup:env": "tsx scripts/setup-env.ts",
     "dev": "tsx scripts/dev.ts",
+    "puller": "npm run start -w @igw/puller",
+    "puller:once": "npm run once -w @igw/puller",
     "infra:up": "docker compose --env-file .env -f infra/docker-compose.yml up -d --wait",
     "infra:down": "docker compose --env-file .env -f infra/docker-compose.yml down",
     "db:migrate": "tsx scripts/db-migrate.ts",

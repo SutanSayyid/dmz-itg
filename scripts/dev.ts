@@ -9,6 +9,7 @@ const apps = [
   { name: 'admin-api', workspace: '@igw/admin-api' },
   { name: 'admin-web', workspace: '@igw/admin-web' },
   { name: 'data-api', workspace: '@igw/data-api' },
+  { name: 'puller', workspace: '@igw/puller' },
 ];
 
 const children: ChildProcess[] = [];

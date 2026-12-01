@@ -127,3 +127,58 @@ export interface Overview {
 export interface ApiErrorBody {
   error: { code: string; message: string; request_id: string; fields?: Record<string, string> };
 }
+
+// ---- Connectors (US-10, Phase 4) -----------------------------------------
+
+export const TABLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
+export const connectorPutSchema = z.object({
+  host: z
+    .string()
+    .trim()
+    .max(253)
+    .regex(/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/, 'Enter a host name only, without https:// or a port'),
+  port: z.number().int().min(1).max(65535).default(5432),
+  database: z.string().regex(/^[A-Za-z0-9_-]{1,63}$/, 'Letters, digits, - and _ only'),
+  username: z.string().regex(/^[A-Za-z0-9_.-]{1,63}$/, 'Letters, digits, ., - and _ only'),
+  /** Write-only. Omit to keep the stored password. */
+  password: z.string().min(1).max(200).optional(),
+  tables: z
+    .array(z.string().regex(TABLE_NAME, 'Lowercase table names only'))
+    .min(1, 'List at least one contracted table')
+    .max(20)
+    .refine((t) => new Set(t).size === t.length, 'Duplicate table'),
+  schedule_minutes: z.number().int().min(5).max(1440).nullable().default(null),
+  enabled: z.boolean().default(false),
+  ssl: z.boolean().default(true),
+});
+export type ConnectorPut = z.input<typeof connectorPutSchema>;
+
+export interface Connector {
+  id: string;
+  product_id: string;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  /** The password itself is never returned by any API (S21). */
+  password_set: true;
+  tables: string[];
+  schedule_minutes: number | null;
+  enabled: boolean;
+  ssl: boolean;
+  updated_at: string;
+}
+
+export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+
+export interface ConnectorRun {
+  id: string;
+  status: RunStatus;
+  requested_by: string;
+  started_at: string;
+  finished_at: string | null;
+  rows_copied: number;
+  tables_copied: { table: string; landing_table: string; rows: number }[];
+  error_message: string | null;
+}

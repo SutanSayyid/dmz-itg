@@ -35,6 +35,25 @@ export function mapRoles(groups: unknown, names: { admin: string; viewer: string
   return roles;
 }
 
+/**
+ * Roles for a signed-in identity, deny by default (T2, T9).
+ * - groups: from the IdP's groups claim (Keycloak, Entra ID).
+ * - emails: from the configured allowlists, and only for a verified email
+ *   (Neon Auth sends no groups claim).
+ */
+export function resolveRoles(
+  claims: { groups: unknown; email: string | undefined; emailVerified: boolean },
+  config: { groups: { admin: string; viewer: string }; roles: { source: 'groups' } | { source: 'emails'; admins: Set<string>; viewers: Set<string> } },
+): Role[] {
+  if (config.roles.source === 'groups') return mapRoles(claims.groups, config.groups);
+  if (!claims.emailVerified || !claims.email) return [];
+  const email = claims.email.toLowerCase();
+  const roles: Role[] = [];
+  if (config.roles.admins.has(email)) roles.push('admin');
+  if (config.roles.viewers.has(email)) roles.push('viewer');
+  return roles;
+}
+
 export async function createSession(
   pool: Pool,
   s: { userSub: string; username: string; email: string | undefined; roles: Role[]; ip: string; maxSeconds: number },

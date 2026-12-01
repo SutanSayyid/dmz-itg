@@ -1,5 +1,8 @@
 import type {
   ApiErrorBody,
+  Connector,
+  ConnectorPut,
+  ConnectorRun,
   ApiKeyMeta,
   AuditEventView,
   Dataset,
@@ -46,6 +49,10 @@ export interface GatewayApi {
   setScopes(productId: string, scopes: string[]): Promise<ScopeGrant[]>;
   datasets(): Promise<Dataset[]>;
   audit(productId?: string): Promise<AuditEventView[]>;
+  connector(productId: string): Promise<Connector | null>;
+  saveConnector(productId: string, body: ConnectorPut): Promise<Connector>;
+  runConnector(connectorId: string): Promise<ConnectorRun>;
+  connectorRuns(connectorId: string): Promise<ConnectorRun[]>;
 }
 
 export class ApiError extends Error {
@@ -116,6 +123,10 @@ export function createHttpApi(): GatewayApi {
     scopes: (productId) => request('GET', `/api/products/${encodeURIComponent(productId)}/scopes`),
     setScopes: (productId, scopes) => request('PUT', `/api/products/${encodeURIComponent(productId)}/scopes`, { scopes }),
     datasets: () => request('GET', '/api/datasets'),
+    connector: (productId) => request('GET', `/api/products/${encodeURIComponent(productId)}/connector`),
+    saveConnector: (productId, body) => request('PUT', `/api/products/${encodeURIComponent(productId)}/connector`, body),
+    runConnector: (connectorId) => request('POST', `/api/connectors/${encodeURIComponent(connectorId)}/run`),
+    connectorRuns: (connectorId) => request('GET', `/api/connectors/${encodeURIComponent(connectorId)}/runs`),
     audit: (productId) =>
       request('GET', productId ? `/api/audit?product_id=${encodeURIComponent(productId)}&limit=500` : '/api/audit?limit=500'),
   };

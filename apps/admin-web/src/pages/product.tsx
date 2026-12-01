@@ -11,10 +11,11 @@ import { EnvTag, ErrorNote, KeyStatusPill, Loading, PrefixChip, ReadOnlyNote } f
 import { GenerateKeyDialog, KeyLifecycle, RevokeKeyDialog, RotateKeyDialog, ShowOnceDialog, lastUsed } from '@/components/keys';
 import { ApiError, type ScopeGrant } from '@/lib/api';
 import { useApp, useLoad } from '@/lib/app-context';
+import { ConnectorTab } from './connector-tab';
 import { describeAction, fmtDate, fmtDateTime, relative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-type Tab = 'keys' | 'scopes' | 'activity';
+type Tab = 'keys' | 'scopes' | 'connector' | 'activity';
 
 export function ProductPage({ id, tab }: { id: string; tab: Tab }) {
   const { api, isAdmin, navigate } = useApp();
@@ -57,6 +58,7 @@ export function ProductPage({ id, tab }: { id: string; tab: Tab }) {
             <TabsList>
               <TabsTrigger value="keys">Keys</TabsTrigger>
               <TabsTrigger value="scopes">Datasets</TabsTrigger>
+              <TabsTrigger value="connector">Data pull</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
             </TabsList>
             <TabsContent value="keys">
@@ -64,6 +66,9 @@ export function ProductPage({ id, tab }: { id: string; tab: Tab }) {
             </TabsContent>
             <TabsContent value="scopes">
               <ScopesTab productId={id} onChange={refresh} />
+            </TabsContent>
+            <TabsContent value="connector">
+              <ConnectorTab product={p} />
             </TabsContent>
             <TabsContent value="activity">
               <ActivityTab productId={id} />

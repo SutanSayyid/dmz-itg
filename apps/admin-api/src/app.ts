@@ -7,12 +7,13 @@ import { writeAudit } from '@igw/core';
 import type { AdminConfig } from './config';
 import { requireRole, sendError } from './http';
 import type { OidcProvider } from './oidc';
+import { registerConnectorRoutes } from './routes/connectors';
 import { registerGatewayRoutes } from './routes/gateway';
 import {
   createSession,
   deleteSession,
   loadSession,
-  mapRoles,
+  resolveRoles,
   randomToken,
   safeEqual,
   sha256,
@@ -204,7 +205,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       return failed();
     }
 
-    const roles = mapRoles(claims.groups, config.groups);
+    const roles = resolveRoles(claims, config);
     if (roles.length === 0) {
       await writeAudit(pool, {
         actorType: 'admin',
@@ -266,6 +267,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   registerGatewayRoutes(app, { pool, pepper: config.pepper });
+  registerConnectorRoutes(app, { pool, encryptionKey: config.encryptionKey });
 
   deps.extraRoutes?.(app);
   return app;

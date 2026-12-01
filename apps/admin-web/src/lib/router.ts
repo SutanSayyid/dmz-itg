@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { name: 'overview' }
   | { name: 'products' }
-  | { name: 'product'; id: string; tab: 'keys' | 'scopes' | 'activity' }
+  | { name: 'product'; id: string; tab: 'keys' | 'scopes' | 'connector' | 'activity' }
   | { name: 'datasets' }
   | { name: 'audit' }
   | { name: 'no-access' }
@@ -17,7 +17,7 @@ export function parseRoute(path: string): Route {
   switch (head) {
     case 'products':
       if (!id) return { name: 'products' };
-      return { name: 'product', id, tab: tab === 'scopes' || tab === 'activity' ? tab : 'keys' };
+      return { name: 'product', id, tab: tab === 'scopes' || tab === 'activity' || tab === 'connector' ? tab : 'keys' };
     case 'datasets':
       return { name: 'datasets' };
     case 'audit':

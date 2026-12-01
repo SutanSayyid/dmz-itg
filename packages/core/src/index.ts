@@ -10,7 +10,7 @@ export {
   type DatabaseName,
   type DbSource,
 } from './db/config';
-export { ensureAppLoginRole, GROUP_ROLES, type GroupRole } from './db/roles';
+export { ensureAppLoginRole, ensureReadOnlyLogin, GROUP_ROLES, type GroupRole } from './db/roles';
 export { writeAudit, type AuditEvent } from './audit';
 export {
   EFFECTIVE_STATUS_SQL,
@@ -35,3 +35,4 @@ export {
   encodeCursor,
   type DatasetQuery,
 } from './datasets';
+export { decryptSecret, encryptSecret, parseEncryptionKey } from './secrets';

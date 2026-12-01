@@ -2,5 +2,15 @@
   "name": "@igw/puller",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/worker.ts",
+    "start": "tsx src/worker.ts",
+    "once": "tsx src/worker.ts --once"
+  },
+  "dependencies": {
+    "@igw/core": "0.0.0",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  }
 }

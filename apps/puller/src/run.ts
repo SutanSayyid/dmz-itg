@@ -1,5 +1,6 @@
 import pg from 'pg';
-import { COLUMN_NAME, TABLE_NAME, decryptSecret, writeAudit } from '@igw/core';
+import { COLUMN_NAME, TABLE_NAME, decryptSecret, safeName, storedValueFits, writeAudit, type ColumnKind } from '@igw/core';
+import { SheetsError, type SheetsReader } from './google';
 
 /**
  * One pull run (US-10, ADR-0005, T12/S25):
@@ -18,6 +19,8 @@ export interface PullerDeps {
   gateway: pg.Pool; // as igw_puller_app
   landing: pg.Pool; // landing database writer
   encryptionKey: Buffer;
+  /** Google Sheet connectors (ADR-0013): absent when GOOGLE_SERVICE_ACCOUNT_JSON is not set. */
+  sheets?: SheetsReader;
   log?: (msg: string) => void;
 }
 
@@ -62,8 +65,10 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
   const { rows } = await gateway.query<{
     host: string; port: number; database: string; username: string; password_encrypted: Buffer;
     tables: string[]; ssl: boolean; product_id: string; product_name: string; disabled: boolean;
+    kind: 'postgres' | 'google_sheet'; spreadsheet_id: string | null; sheet_tabs: { tab: string; table: string }[] | null;
   }>(
     `SELECT c.host, c.port, c.database, c.username, c.password_encrypted, c.tables, c.ssl,
+            c.kind, c.spreadsheet_id, c.sheet_tabs,
             p.id AS product_id, p.name AS product_name, p.disabled_at IS NOT NULL AS disabled
        FROM connectors c JOIN products p ON p.id = c.product_id WHERE c.id = $1`,
     [connectorId],
@@ -75,8 +80,15 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
     if (!c) throw new RunRefused('Connector no longer exists');
     if (c.disabled) throw new RunRefused('Product is disabled');
     for (const t of c.tables) if (!TABLE_NAME.test(t)) throw new RunRefused(`Invalid table name in connector: ${t}`);
-    password = decryptSecret(encryptionKey, c.password_encrypted, connectorId);
     const slug = productSlug(c.product_name);
+    const extracted: { table: string; columns: { name: string; type: string }[]; rows: (string | null)[][] }[] = [];
+
+    if (c.kind === 'google_sheet') {
+      // ---- 1-3 (sheets): read the listed tabs with the read-only service account
+      if (!deps.sheets) throw new RunRefused('Google Sheets is not configured on this puller (GOOGLE_SERVICE_ACCOUNT_JSON).');
+      extracted.push(...(await extractSheet(deps.sheets, c.spreadsheet_id!, c.sheet_tabs ?? [])));
+    } else {
+    password = decryptSecret(encryptionKey, c.password_encrypted, connectorId);
 
     // ---- 1-3: read from the product database, read-only -------------------
     const source = new pg.Client({
@@ -90,7 +102,6 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
       statement_timeout: 60_000,
       application_name: 'igw-puller',
     });
-    const extracted: { table: string; columns: { name: string; type: string }[]; rows: (string | null)[][] }[] = [];
     await source.connect();
     try {
       await source.query('BEGIN TRANSACTION READ ONLY');
@@ -131,6 +142,7 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
       await source.query('COMMIT');
     } finally {
       await source.end().catch(() => undefined);
+    }
     }
 
     // ---- 4: replace the landing tables in one transaction -----------------
@@ -193,10 +205,12 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
       details: { product_id: c.product_id, run_id: runId, status: 'succeeded', rows: total, tables: copied, ...(refreshed.length ? { published: refreshed } : {}) },
     });
     log(`run ${runId}: copied ${total} rows (${copied.map((x) => x.landing_table).join(', ')})`);
+    await queueFollowUp(gateway, connectorId);
     return 'succeeded';
   } catch (err) {
     // Sanitised: our own refusal text, or the driver message with the password removed, truncated.
-    let message = err instanceof RunRefused ? err.message : `Copy failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+    let message =
+      err instanceof RunRefused || err instanceof SheetsError ? err.message : `Copy failed: ${err instanceof Error ? err.message : 'unknown error'}`;
     if (password) message = message.split(password).join('[redacted]');
     message = message.slice(0, 500);
     await gateway.query(`UPDATE connector_runs SET status = 'failed', finished_at = now(), error_message = $2 WHERE id = $1`, [runId, message]);
@@ -205,6 +219,7 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
       details: { ...(c ? { product_id: c.product_id } : {}), run_id: runId, status: 'failed', error: message },
     });
     log(`run ${runId}: failed: ${message}`);
+    await queueFollowUp(gateway, connectorId).catch(() => undefined);
     return 'failed';
   }
 }
@@ -241,7 +256,7 @@ async function refreshCatalogAndPublished(
            run_id = EXCLUDED.run_id, loaded_at = EXCLUDED.loaded_at`,
         [landingTable, run.productId, run.connectorId, t.table, JSON.stringify(t.columns), t.rows.length, run.runId],
       );
-      const published = await g.query<{ name: string; column_kinds: { name: string }[] }>(
+      const published = await g.query<{ name: string; column_kinds: { name: string; kind: ColumnKind }[] }>(
         `SELECT name, column_kinds FROM datasets WHERE kind = 'published' AND source_landing_table = $1`,
         [landingTable],
       );
@@ -249,8 +264,17 @@ async function refreshCatalogAndPublished(
         const index = d.column_kinds.map((pc) => {
           const i = t.columns.findIndex((sc) => sc.name === pc.name);
           if (!COLUMN_NAME.test(pc.name) || i < 0) throw new RunRefused(`Published dataset ${d.name}: column ${pc.name} is no longer in ${landingTable}`);
-          return { name: pc.name, i };
+          return { name: pc.name, kind: pc.kind, i };
         });
+        // A text column published as a number, date, ... : every value must fit, or the run fails and says where.
+        for (const x of index) {
+          if (x.kind === 'text') continue;
+          const bad = t.rows.findIndex((r) => !storedValueFits(x.kind, r[x.i] ?? null));
+          if (bad >= 0) {
+            const shown = String(t.rows[bad]![x.i]).slice(0, 40);
+            throw new RunRefused(`Published dataset ${d.name}: row ${bad + 2}, column ${x.name}: "${shown}" is not a valid ${x.kind}. Fix the value, or republish the column as text.`);
+          }
+        }
         await g.query('DELETE FROM published.rows WHERE dataset = $1', [d.name]);
         for (let start = 0; start < t.rows.length; start += PUBLISH_BATCH) {
           const docs = t.rows.slice(start, start + PUBLISH_BATCH).map((r) => JSON.stringify(Object.fromEntries(index.map((x) => [x.name, r[x.i]]))));
@@ -271,4 +295,59 @@ async function refreshCatalogAndPublished(
     g.release();
   }
   return done;
+}
+
+const MAX_SHEET_COLUMNS = 200;
+
+/** A sheet cell as exact text: numbers and booleans as written, empty cells as NULL. */
+function cellText(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : null;
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  return JSON.stringify(v);
+}
+
+/**
+ * Tabs -> landing tables. Row 1 is the header: each cell becomes a safe
+ * lower-case column name (duplicates get _2, _3; blanks become column_N).
+ * Every column is text in landing; an admin picks number/date/... per column
+ * when publishing, and the refresh checks every value (ADR-0013).
+ */
+async function extractSheet(reader: SheetsReader, spreadsheetId: string, tabs: { tab: string; table: string }[]) {
+  const read = await reader.readTabs(spreadsheetId, tabs.map((t) => t.tab));
+  return read.map(({ tab, values }, i) => {
+    const table = tabs[i]!.table;
+    if (!TABLE_NAME.test(table)) throw new RunRefused(`Invalid table name for tab ${tab}`);
+    const header = values[0] ?? [];
+    if (header.length === 0) throw new RunRefused(`Tab "${tab}" is empty: row 1 must hold the column names.`);
+    if (header.length > MAX_SHEET_COLUMNS) throw new RunRefused(`Tab "${tab}" has more than ${MAX_SHEET_COLUMNS} columns.`);
+    const seen = new Map<string, number>();
+    const columns = header.map((h, j) => {
+      const base = safeName(cellText(h) ?? '', `column_${j + 1}`).slice(0, 55);
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      return { name: n === 1 ? base : `${base}_${n}`, type: 'text' };
+    });
+    const rows = values
+      .slice(1)
+      .map((r) => columns.map((_, j) => cellText(r[j])))
+      .filter((r) => r.some((v) => v !== null));
+    if (rows.length > MAX_ROWS_PER_TABLE) throw new RunRefused(`Tab "${tab}" has more than ${MAX_ROWS_PER_TABLE} rows (MVP limit).`);
+    return { table, columns, rows };
+  });
+}
+
+/**
+ * A sheet edit that arrived while this pull was queued or running set
+ * change_pending (connector_change_ping). Clear it and queue one more pull,
+ * so the latest edits are never left behind; many edits still mean one pull.
+ */
+async function queueFollowUp(gateway: pg.Pool, connectorId: string): Promise<void> {
+  const pending = await gateway.query('UPDATE connectors SET change_pending = false WHERE id = $1 AND change_pending RETURNING id', [connectorId]);
+  if (!pending.rowCount) return;
+  await gateway.query(
+    `INSERT INTO connector_runs (connector_id, status, requested_by) VALUES ($1, 'queued', 'sheet-change') ON CONFLICT DO NOTHING`,
+    [connectorId],
+  );
 }

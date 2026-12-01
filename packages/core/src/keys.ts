@@ -56,6 +56,19 @@ export function generateApiKey(env: KeyEnv, pepper: Buffer): NewKey {
   return { key, keyId, prefix, hash: hashApiKey(pepper, key) };
 }
 
+/**
+ * Change-hook tokens for Google Sheet connectors (ADR-0013): `igw_hook_<keyId>_<secret>`.
+ * Same strength and storage as API keys (HMAC with the pepper), different prefix so a
+ * hook token can never be used as an API key or the other way round.
+ */
+export const HOOK_PATTERN = /^igw_hook_([A-Za-z0-9]{12})_([A-Za-z0-9]{43})$/;
+export function generateHookToken(pepper: Buffer): NewKey {
+  const keyId = randomBase62(KEY_ID_LENGTH);
+  const prefix = `igw_hook_${keyId}`;
+  const key = `${prefix}_${randomBase62(SECRET_LENGTH)}`;
+  return { key, keyId, prefix, hash: hashApiKey(pepper, key) };
+}
+
 /** SQL expression for the status a person should see: expiry is derived, not stored. */
 export const EFFECTIVE_STATUS_SQL = `CASE WHEN k.status = 'revoked' THEN 'revoked'
   WHEN k.expires_at <= now() THEN 'expired' ELSE k.status END`;

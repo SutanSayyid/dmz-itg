@@ -9,6 +9,7 @@ import path from 'node:path';
 import pg from 'pg';
 import { z } from 'zod';
 import { databaseUrl, describeDbUrl, parseEncryptionKey, pgConfig, withCredentials } from '@igw/core';
+import { createSheetsReader } from './google';
 import { claimNextRun, executeRun, type PullerDeps } from './run';
 
 const envFile = path.resolve(import.meta.dirname, '../../../.env');
@@ -18,6 +19,7 @@ const env = z
   .object({
     PULLER_DB_PASSWORD: z.string().min(24),
     CONNECTOR_ENCRYPTION_KEY: z.string().min(1),
+    GOOGLE_SERVICE_ACCOUNT_JSON: z.string().min(2).optional(),
     PULLER_POLL_SECONDS: z.coerce.number().int().min(5).max(3600).default(15),
   })
   .parse(process.env);
@@ -28,6 +30,8 @@ const deps: PullerDeps = {
   gateway: new pg.Pool({ ...pgConfig(gatewayUrl), max: 2 }),
   landing: new pg.Pool({ ...pgConfig(landingUrl), max: 2 }),
   encryptionKey: parseEncryptionKey(env.CONNECTOR_ENCRYPTION_KEY),
+  // Google Sheet connectors (ADR-0013): read-only service account, only if configured.
+  ...(env.GOOGLE_SERVICE_ACCOUNT_JSON ? { sheets: createSheetsReader(env.GOOGLE_SERVICE_ACCOUNT_JSON) } : {}),
   log: (m) => console.log(`[puller] ${m}`),
 };
 console.log(`[puller] gateway ${describeDbUrl(gatewayUrl)}, landing ${describeDbUrl(landingUrl)}`);

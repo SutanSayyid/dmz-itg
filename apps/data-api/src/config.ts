@@ -9,6 +9,8 @@ export interface DataConfig {
   trustProxy: boolean;
   dbUrl: string;
   pepper: Buffer;
+  /** Cloud only: wake the internal puller after a sheet change signal (Vercel binding). */
+  puller?: { url: string; secret: string };
 }
 
 const schema = z.object({
@@ -16,6 +18,8 @@ const schema = z.object({
   DATA_API_DB_PASSWORD: z.string().min(24, 'DATA_API_DB_PASSWORD must be at least 24 characters'),
   API_KEY_PEPPER: z.string().min(1, 'API_KEY_PEPPER is required'),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
+  PULLER_URL: z.url().optional(),
+  PULLER_TRIGGER_SECRET: z.string().min(32).optional(),
 });
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): DataConfig {
@@ -29,6 +33,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: e.DATA_API_PORT,
     trustProxy: e.TRUST_PROXY === 'true',
     pepper: parsePepper(e.API_KEY_PEPPER),
+    ...(e.PULLER_URL && e.PULLER_TRIGGER_SECRET ? { puller: { url: e.PULLER_URL, secret: e.PULLER_TRIGGER_SECRET } } : {}),
     dbUrl: withCredentials(databaseUrl('gateway', 'pooled', env), DATA_DB_ROLE, e.DATA_API_DB_PASSWORD),
   };
 }

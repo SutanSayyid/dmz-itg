@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
+import { waitUntil } from '@vercel/functions';
 import {
   listDatasetDefs,
   loadDatasetDef,
@@ -12,7 +13,9 @@ import {
   buildRowQuery,
   isAggregate,
   parseQuerySpec,
+  HOOK_PATTERN,
   KEY_PATTERN,
+  hashApiKey,
   MAX_AGGREGATE_ROWS,
   MAX_PAGE_SIZE,
   decodeCursor,
@@ -69,6 +72,13 @@ function prefixOf(key: string | null): string | null {
 
 export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> {
   const { config, pool } = deps;
+  /** Cloud only: start the queued pull now through the Vercel binding; on-prem the worker polls. */
+  const wakePuller = () => {
+    if (!config.puller) return;
+    const call = fetch(new URL('internal/drain', config.puller.url), { method: 'POST', headers: { 'x-igw-trigger': config.puller.secret } })
+      .then(() => undefined, (err: unknown) => app.log.warn({ reason: err instanceof Error ? err.message : 'unknown' }, 'puller trigger failed'));
+    waitUntil(call);
+  };
 
   const app = Fastify({
     logger: {
@@ -111,7 +121,7 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
 
   // Audit every data API call after the response (US-09): prefix, product, endpoint, dataset, status, rows, latency, IP.
   app.addHook('onResponse', async (request, reply) => {
-    if (!request.url.startsWith('/v1/datasets')) return;
+    if (!request.url.startsWith('/v1/datasets')) return; // sheet change signals audit themselves
     try {
       await writeAudit(pool, {
         actorType: 'key',
@@ -177,6 +187,37 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
       .filter((d) => productScopes.includes(`read:dataset.${d.name}`))
       .map((d) => ({ name: d.name, description: d.description, columns: d.def.columns.map((c) => ({ name: c.name, type: c.kind })) }));
   }
+
+  /**
+   * Sheet change signal (Phase 6c, ADR-0013). The sheet's Apps Script sends
+   * its hook token on each edit; nothing else is accepted (no body is read).
+   * The token's HMAC goes to connector_change_ping(), the only connector
+   * access this role has: it queues ONE pull and never returns data. Any
+   * token problem is the same 401, like API keys.
+   */
+  app.post('/v1/hooks/sheet-change', async (request, reply) => {
+    const token = presentedKey(request);
+    const m = token ? HOOK_PATTERN.exec(token) : null;
+    const prefix = m ? `igw_hook_${m[1]}` : 'anonymous';
+    let result = 'denied';
+    let ids: { connector_id: string | null; product_id: string | null } = { connector_id: null, product_id: null };
+    if (m) {
+      const { rows } = await pool.query<{ result: string; connector_id: string | null; product_id: string | null }>(
+        'SELECT result, connector_id, product_id FROM connector_change_ping($1, $2)',
+        [m[1], hashApiKey(config.pepper, token!)],
+      );
+      result = rows[0]?.result ?? 'denied';
+      ids = rows[0] ?? ids;
+    }
+    await writeAudit(pool, {
+      actorType: 'key', actorId: prefix, action: 'connector.change_signal', ip: request.ip,
+      ...(ids.connector_id ? { targetType: 'connector', targetId: ids.connector_id } : {}),
+      details: { result, ...(ids.product_id ? { product_id: ids.product_id } : {}) },
+    });
+    if (result === 'denied') return sendError(reply, request, 401, 'unauthorized', 'Missing or invalid hook token.');
+    if (result === 'queued') wakePuller();
+    return reply.code(202).send({ status: result });
+  });
 
   app.get('/v1/health', (_request, reply) => reply.send({ status: 'ok' }));
 

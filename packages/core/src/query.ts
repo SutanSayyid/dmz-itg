@@ -117,6 +117,32 @@ export async function listDatasetDefs(db: Queryable): Promise<{ name: string; de
   });
 }
 
+const TEXTUAL = /^(text|character varying(\(\d+\))?|character(\(\d+\))?)$/;
+
+/**
+ * Kinds an admin may publish a landing column as. Text columns (every
+ * Google Sheet column) may be published as any kind; the puller then checks
+ * every value (storedValueFits). Typed columns keep their kind, or text.
+ */
+export function allowedKinds(pgType: string): ColumnKind[] {
+  const natural = kindForSourceType(pgType);
+  if (!natural) return [];
+  if (TEXTUAL.test(pgType)) return ['text', 'integer', 'numeric', 'date', 'timestamp', 'boolean'];
+  return natural === 'text' ? ['text'] : [natural, 'text'];
+}
+
+/** Values the database can cast to the kind (checked by the puller before publishing). */
+const STORED_CHECK: Record<ColumnKind, RegExp> = {
+  text: /^/,
+  integer: /^-?\d{1,18}$/,
+  numeric: /^-?\d{1,30}(\.\d{1,30})?([eE][-+]?\d{1,3})?$/,
+  month: /^\d{4}-(0[1-9]|1[0-2])(-01)?$/,
+  date: /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/,
+  timestamp: /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])([T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,6})?)?(Z|[+-]\d{2}(:?\d{2})?)?)?$/,
+  boolean: /^(true|false)$/,
+};
+export const storedValueFits = (kind: ColumnKind, value: string | null) => value === null || STORED_CHECK[kind].test(value);
+
 /**
  * Which kind a landing column (Postgres type from the source) can be published as.
  * undefined: not publishable (binary, JSON, time of day).

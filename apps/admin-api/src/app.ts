@@ -282,7 +282,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   registerGatewayRoutes(app, { pool, pepper: config.pepper });
-  registerConnectorRoutes(app, { pool, encryptionKey: config.encryptionKey, puller: config.puller });
+  registerConnectorRoutes(app, {
+    pool,
+    encryptionKey: config.encryptionKey,
+    pepper: config.pepper,
+    dataApiUrl: config.dataApiUrl,
+    googleServiceAccountEmail: config.googleServiceAccountEmail,
+    puller: config.puller,
+  });
   registerExploreRoutes(app, { pool, explorer: deps.explorer });
   registerPublishRoutes(app, { pool, puller: config.puller });
 

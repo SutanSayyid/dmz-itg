@@ -30,6 +30,10 @@ export interface AdminConfig {
   dbUrl: string;
   /** HMAC key for API key hashes (ADR-0004). Kept outside the database. */
   pepper: Buffer;
+  /** Where products and sheets reach the data API (/v1): the public origin in the cloud, :8000 locally. */
+  dataApiUrl: string;
+  /** Google service account the puller reads sheets as (not secret): shown so admins can share sheets with it. */
+  googleServiceAccountEmail: string | null;
 }
 
 const isLocalHost = (u: URL) => u.hostname === 'localhost' || u.hostname === '127.0.0.1';
@@ -55,6 +59,8 @@ const schema = z.object({
   EXPLORER_DB_PASSWORD: z.string().min(24).optional(),
   PULLER_URL: z.url().optional(),
   PULLER_TRIGGER_SECRET: z.string().min(32).optional(),
+  DATA_API_PUBLIC_URL: z.url().optional(),
+  GOOGLE_SERVICE_ACCOUNT_EMAIL: z.email().optional(),
 });
 
 const emailList = (s: string) => new Set(s.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
@@ -105,6 +111,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     sessionMaxSeconds: e.SESSION_MAX_HOURS * 3600,
     trustProxy: e.TRUST_PROXY === 'true',
     pepper: parsePepper(e.API_KEY_PEPPER),
+    dataApiUrl: e.DATA_API_PUBLIC_URL ?? (origin.protocol === 'https:' ? origin.origin : 'http://localhost:8000'),
+    googleServiceAccountEmail: e.GOOGLE_SERVICE_ACCOUNT_EMAIL ?? null,
     dbUrl: withCredentials(databaseUrl('gateway', 'pooled', env), ADMIN_DB_ROLE, e.ADMIN_API_DB_PASSWORD),
   };
 }

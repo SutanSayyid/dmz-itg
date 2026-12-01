@@ -120,6 +120,10 @@ export const datasetPublishSchema = z.object({
     .min(1, 'Pick at least one column')
     .max(100)
     .refine((c) => new Set(c).size === c.length, 'Duplicate column'),
+  /** Optional type per column, e.g. a sheet's text column published as numeric. Default: the column's own kind. */
+  kinds: z
+    .record(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/), z.enum(['text', 'integer', 'numeric', 'date', 'timestamp', 'boolean']))
+    .optional(),
 });
 export type DatasetPublish = z.input<typeof datasetPublishSchema>;
 
@@ -136,7 +140,7 @@ export interface LandingTable {
   row_count: number;
   loaded_at: string;
   /** kind is null when the column type cannot be published (binary, JSON, time of day). */
-  columns: { name: string; type: string; kind: string | null }[];
+  columns: { name: string; type: string; kind: string | null; allowed_kinds: string[] }[];
   published_as: string[];
 }
 
@@ -189,20 +193,75 @@ export const connectorPutSchema = z.object({
 });
 export type ConnectorPut = z.input<typeof connectorPutSchema>;
 
+/** Google spreadsheet id: from a full sheet URL or the bare id. */
+export const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,100}$/;
+export function spreadsheetIdFrom(input: string): string | null {
+  const s = input.trim();
+  const fromUrl = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{20,100})(?:[/?#]|$)/.exec(s);
+  if (fromUrl) return fromUrl[1]!;
+  return SPREADSHEET_ID.test(s) ? s : null;
+}
+
+/** "Q3 Sales (final)" -> "q3_sales_final": a safe lower-case name for a tab or a header cell. */
+export function safeName(label: string, fallback: string): string {
+  const s = label
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  if (!s) return fallback;
+  return /^[a-z]/.test(s) ? s : `c_${s}`.slice(0, 40);
+}
+
+/** A Google Sheet connector (Phase 6c, ADR-0013): read-only via the gateway's service account. */
+export const sheetConnectorPutSchema = z.object({
+  kind: z.literal('google_sheet'),
+  spreadsheet: z
+    .string()
+    .max(300)
+    .transform((s, ctx) => {
+      const id = spreadsheetIdFrom(s);
+      if (!id) ctx.addIssue({ code: 'custom', message: 'Paste the sheet link (https://docs.google.com/spreadsheets/d/...) or its id' });
+      return id ?? '';
+    }),
+  tabs: z
+    .array(text(100).min(1, 'Empty tab name'))
+    .min(1, 'List at least one tab')
+    .max(20)
+    .refine((t) => new Set(t.map((x) => safeName(x, 'tab'))).size === t.length, 'Two tabs map to the same table name'),
+  schedule_minutes: z.number().int().min(5).max(1440).nullable().default(null),
+  enabled: z.boolean().default(false),
+});
+export type SheetConnectorPut = z.input<typeof sheetConnectorPutSchema>;
+
 export interface Connector {
   id: string;
   product_id: string;
-  host: string;
-  port: number;
-  database: string;
-  username: string;
+  kind: 'postgres' | 'google_sheet';
+  host: string | null;
+  port: number | null;
+  database: string | null;
+  username: string | null;
   /** The password itself is never returned by any API (S21). */
-  password_set: true;
+  password_set: boolean;
   tables: string[];
+  spreadsheet_id: string | null;
+  sheet_tabs: { tab: string; table: string }[] | null;
+  /** Change signal (sheets): only the public part; the token is shown once at creation. */
+  hook: { prefix: string; created_at: string; created_by: string } | null;
   schedule_minutes: number | null;
   enabled: boolean;
   ssl: boolean;
   updated_at: string;
+}
+
+/** Response when a change hook is created: the token appears here once and never again. */
+export interface NewChangeHook {
+  prefix: string;
+  token: string;
+  url: string;
+  service_account_email: string | null;
 }
 
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed';

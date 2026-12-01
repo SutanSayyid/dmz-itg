@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { COLUMN_NAME, datasetPublishSchema, datasetUnpublishSchema, kindForSourceType, writeAudit } from '@igw/core';
+import { COLUMN_NAME, allowedKinds, datasetPublishSchema, datasetUnpublishSchema, kindForSourceType, writeAudit } from '@igw/core';
 import { requireRole, sendError } from '../http';
 import { pullerWaker } from '../puller-wake';
 
@@ -49,7 +49,10 @@ export function registerPublishRoutes(app: FastifyInstance, deps: { pool: Pool; 
     return rows.map((r) => ({
       ...r,
       published_as: r.published_as ?? [],
-      columns: r.columns.map((c) => ({ ...c, kind: NOT_PUBLISHABLE(c.name) ? null : (kindForSourceType(c.type) ?? null) })),
+      columns: r.columns.map((c) => {
+        const blocked = NOT_PUBLISHABLE(c.name);
+        return { ...c, kind: blocked ? null : (kindForSourceType(c.type) ?? null), allowed_kinds: blocked ? [] : allowedKinds(c.type) };
+      }),
     }));
   };
 
@@ -76,7 +79,9 @@ export function registerPublishRoutes(app: FastifyInstance, deps: { pool: Pool; 
       const c = source.columns.find((x) => x.name === name);
       if (!c) return invalid(reply, request, { columns: `${name} is not a column of ${source.landing_table}` });
       if (!c.kind) return invalid(reply, request, { columns: `${name} (${c.type}) cannot be published` });
-      columnKinds.push({ name: c.name, kind: c.kind });
+      const kind = body.kinds?.[name] ?? c.kind;
+      if (!c.allowed_kinds.includes(kind)) return invalid(reply, request, { kinds: `${name} (${c.type}) cannot be published as ${kind}` });
+      columnKinds.push({ name: c.name, kind });
     }
 
     const client = await pool.connect();
@@ -94,7 +99,7 @@ export function registerPublishRoutes(app: FastifyInstance, deps: { pool: Pool; 
       );
       await writeAudit(client, {
         actorType: 'admin', actorId: actor(request), action: 'dataset.publish', targetType: 'dataset', targetId: body.name, ip: request.ip,
-        details: { landing_table: source.landing_table, product_id: source.product_id, columns: body.columns, ...(run.rows[0] ? { run_id: run.rows[0].id } : {}) },
+        details: { landing_table: source.landing_table, product_id: source.product_id, columns: body.columns, kinds: Object.fromEntries(columnKinds.map((c) => [c.name, c.kind])), ...(run.rows[0] ? { run_id: run.rows[0].id } : {}) },
       });
       await client.query('COMMIT');
     } catch (err) {

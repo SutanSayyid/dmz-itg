@@ -2,6 +2,8 @@ import type {
   ApiErrorBody,
   Connector,
   ConnectorPut,
+  NewChangeHook,
+  SheetConnectorPut,
   ConnectorRun,
   ApiKeyMeta,
   AuditEventView,
@@ -75,7 +77,10 @@ export interface GatewayApi {
   datasets(): Promise<Dataset[]>;
   audit(productId?: string): Promise<AuditEventView[]>;
   connector(productId: string): Promise<Connector | null>;
-  saveConnector(productId: string, body: ConnectorPut): Promise<Connector>;
+  saveConnector(productId: string, body: ConnectorPut | SheetConnectorPut): Promise<Connector>;
+  createChangeHook(connectorId: string): Promise<NewChangeHook>;
+  revokeChangeHook(connectorId: string): Promise<{ revoked: string }>;
+  serviceAccount(): Promise<{ email: string | null }>;
   runConnector(connectorId: string): Promise<ConnectorRun>;
   connectorRuns(connectorId: string): Promise<ConnectorRun[]>;
   exploreDatasets(): Promise<ExploreDataset[]>;
@@ -156,6 +161,9 @@ export function createHttpApi(): GatewayApi {
     datasets: () => request('GET', '/api/datasets'),
     connector: (productId) => request('GET', `/api/products/${encodeURIComponent(productId)}/connector`),
     saveConnector: (productId, body) => request('PUT', `/api/products/${encodeURIComponent(productId)}/connector`, body),
+    createChangeHook: (connectorId) => request('POST', `/api/connectors/${encodeURIComponent(connectorId)}/change-hook`),
+    revokeChangeHook: (connectorId) => request('POST', `/api/connectors/${encodeURIComponent(connectorId)}/change-hook/revoke`),
+    serviceAccount: () => request('GET', '/api/google/service-account'),
     runConnector: (connectorId) => request('POST', `/api/connectors/${encodeURIComponent(connectorId)}/run`),
     connectorRuns: (connectorId) => request('GET', `/api/connectors/${encodeURIComponent(connectorId)}/runs`),
     exploreDatasets: () => request('GET', '/api/explore/datasets'),

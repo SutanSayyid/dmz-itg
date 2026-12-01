@@ -129,6 +129,7 @@ function PublishDialog({ open, onOpenChange, onPublished }: { open: boolean; onO
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [columns, setColumns] = useState<string[]>([]);
+  const [kinds, setKinds] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const table = tables.data?.find((t) => t.landing_table === tableName);
@@ -139,12 +140,14 @@ function PublishDialog({ open, onOpenChange, onPublished }: { open: boolean; onO
     setName('');
     setDescription('');
     setColumns([]);
+    setKinds({});
     setError(null);
   };
   const pick = (t: string) => {
     const found = tables.data?.find((x) => x.landing_table === t);
     setTableName(t);
     setColumns([]); // deny by default: nothing is exposed until ticked
+    setKinds({});
     if (found && !name) setName(suggestName(found));
   };
 
@@ -169,7 +172,16 @@ function PublishDialog({ open, onOpenChange, onPublished }: { open: boolean; onO
               setBusy(true);
               setError(null);
               api
-                .publishDataset({ name, description: description.trim(), landing_table: tableName, columns })
+                .publishDataset({
+                  name,
+                  description: description.trim(),
+                  landing_table: tableName,
+                  columns,
+                  // Only the columns whose type was changed from their own kind.
+                  kinds: Object.fromEntries(
+                    Object.entries(kinds).filter(([c, k]) => columns.includes(c) && k !== table?.columns.find((x) => x.name === c)?.kind),
+                  ) as Record<string, 'text' | 'integer' | 'numeric' | 'date' | 'timestamp' | 'boolean'>,
+                })
                 .then(
                   (r) => {
                     reset();
@@ -216,12 +228,31 @@ function PublishDialog({ open, onOpenChange, onPublished }: { open: boolean; onO
                       />
                       <Label htmlFor={id} className="flex flex-1 items-center justify-between gap-3 font-mono text-[13px]">
                         <span className={c.kind ? 'text-ink' : 'text-muted'}>{c.name}</span>
-                        <span className="text-[12px] text-muted">{c.kind ?? `${c.type}: cannot be published`}</span>
+                        {!(columns.includes(c.name) && c.allowed_kinds.length > 1) && (
+                          <span className="text-[12px] text-muted">{c.kind ?? `${c.type}: cannot be published`}</span>
+                        )}
                       </Label>
+                      {columns.includes(c.name) && c.allowed_kinds.length > 1 && (
+                        <Select value={kinds[c.name] ?? c.kind ?? 'text'} onValueChange={(v) => setKinds((k) => ({ ...k, [c.name]: v }))}>
+                          <SelectTrigger aria-label={`Type of ${c.name}`} className="h-8 w-[120px] font-mono text-[12px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {c.allowed_kinds.map((k) => (
+                              <SelectItem key={k} value={k}>
+                                {k}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                     </div>
                   );
                 })}
-                <p className="text-[12px] text-muted">Leave out anything personal or internal unless every product granted this dataset may see it.</p>
+                <p className="text-[12px] text-muted">
+                  Leave out anything personal or internal unless every product granted this dataset may see it. Sheet columns arrive as text: pick numeric or
+                  date to sum or filter by range. Every pull checks each value fits (dates as yyyy-mm-dd).
+                </p>
                 {fields['columns'] && (
                   <p className="text-[12px] text-red" role="alert">
                     {fields['columns']}

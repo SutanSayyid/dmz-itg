@@ -62,7 +62,15 @@
       "root": "apps/data-api",
       "framework": "fastify",
       "entrypoint": "src/server.ts",
-      "installCommand": "cd ../.. && npm ci --include=dev"
+      "installCommand": "cd ../.. && npm ci --include=dev",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "puller",
+          "format": "url",
+          "env": "PULLER_URL"
+        }
+      ]
     },
     "api": {
       "root": "apps/admin-api",

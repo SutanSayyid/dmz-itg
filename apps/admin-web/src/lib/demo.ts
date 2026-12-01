@@ -6,7 +6,7 @@
  * revoke, allowlisted scopes, rotation grace) so the screens behave honestly.
  * The real build does not include this file.
  */
-import type { ApiKeyMeta, AuditEventView, Connector, ConnectorRun, Dataset, KeyStatus, LandingTable, NewApiKey, Overview, Product } from '@igw/core/schemas';
+import type { ApiKeyMeta, AuditEventView, Connector, ConnectorPut, ConnectorRun, Dataset, KeyStatus, LandingTable, NewApiKey, Overview, Product, SheetConnectorPut } from '@igw/core/schemas';
 import { ApiError, type ExploreDataset, type ExploreResult, type GatewayApi, type Me, type Role, type ScopeGrant } from './api';
 
 const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -47,17 +47,19 @@ const datasets: Dataset[] = [
   },
 ];
 
+const isSheet = (b: ConnectorPut | SheetConnectorPut): b is SheetConnectorPut => 'kind' in b && b.kind === 'google_sheet';
+
 /** A pulled table the preview can publish (synthetic). */
 const demoLanding: LandingTable[] = [
   {
     landing_table: 'field_sales__orders', product_id: 'demo', product_name: 'Field Sales', source_table: 'orders', row_count: 60,
     loaded_at: at(-2 * H), published_as: [],
     columns: [
-      { name: 'order_id', type: 'uuid', kind: 'text' },
-      { name: 'created_at', type: 'timestamp with time zone', kind: 'timestamp' },
-      { name: 'region', type: 'text', kind: 'text' },
-      { name: 'amount', type: 'numeric(14,2)', kind: 'numeric' },
-      { name: 'raw_payload', type: 'jsonb', kind: null },
+      { name: 'order_id', type: 'uuid', kind: 'text', allowed_kinds: ['text'] },
+      { name: 'created_at', type: 'timestamp with time zone', kind: 'timestamp', allowed_kinds: ['timestamp', 'text'] },
+      { name: 'region', type: 'text', kind: 'text', allowed_kinds: ['text', 'integer', 'numeric', 'date', 'timestamp', 'boolean'] },
+      { name: 'amount', type: 'numeric(14,2)', kind: 'numeric', allowed_kinds: ['numeric', 'text'] },
+      { name: 'raw_payload', type: 'jsonb', kind: null, allowed_kinds: [] },
     ],
   },
 ];
@@ -219,6 +221,7 @@ function seed() {
     {
       id: connectorId, product_id: P.field, host: 'fieldsales-db.example.internal', port: 5432, database: 'product_a',
       username: 'product_a_reader', password_set: true, tables: ['orders'], schedule_minutes: 60, enabled: true, ssl: true, updated_at: at(-9 * D),
+      kind: 'postgres', spreadsheet_id: null, sheet_tabs: null, hook: null,
     },
   ];
   const run = (ago: number, status: ConnectorRun['status'], rows: number, error: string | null = null): ConnectorRun => ({
@@ -397,16 +400,49 @@ export function createDemoApi(): GatewayApi & { setRole(role: Role): void; role:
       admin();
       find(productId);
       const existing = db.connectors.find((c) => c.product_id === productId);
-      if (!existing && !body.password) throw new ApiError(400, 'invalid', 'A password is required for a new connector', { password: 'Required' });
+      if (isSheet(body)) {
+        const id = /\/d\/([A-Za-z0-9_-]{20,100})/.exec(body.spreadsheet)?.[1] ?? (/^[A-Za-z0-9_-]{20,100}$/.test(body.spreadsheet) ? body.spreadsheet : null);
+        if (!id) throw new ApiError(400, 'invalid', 'Check the highlighted fields.', { spreadsheet: 'Paste the sheet link' });
+        const tabs = body.tabs.map((tab) => ({ tab, table: tab.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'sheet' }));
+        const sheet: Connector = {
+          id: existing?.id ?? uuid(), product_id: productId, kind: 'google_sheet', host: null, port: null, database: null, username: null,
+          password_set: false, tables: tabs.map((t) => t.table), spreadsheet_id: id, sheet_tabs: tabs, hook: existing?.hook ?? null,
+          schedule_minutes: body.schedule_minutes ?? null, enabled: body.enabled ?? false, ssl: true, updated_at: at(0),
+        };
+        db.connectors = [...db.connectors.filter((c) => c.product_id !== productId), sheet];
+        log(existing ? 'connector.update' : 'connector.create', 'connector', sheet.id, { product_id: productId });
+        return delay(sheet);
+      }
+      if (!existing?.password_set && !body.password) throw new ApiError(400, 'invalid', 'A password is required for a new connector', { password: 'Required' });
       const next: Connector = {
         id: existing?.id ?? uuid(), product_id: productId, host: body.host, port: body.port ?? 5432, database: body.database,
         username: body.username, password_set: true, tables: body.tables, schedule_minutes: body.schedule_minutes ?? null,
         enabled: body.enabled ?? false, ssl: body.ssl ?? true, updated_at: at(0),
+        kind: 'postgres', spreadsheet_id: null, sheet_tabs: null, hook: null,
       };
       db.connectors = [...db.connectors.filter((c) => c.product_id !== productId), next];
       log(existing ? 'connector.update' : 'connector.create', 'connector', next.id, { product_id: productId, password_changed: Boolean(body.password) });
       return delay(next);
     },
+    async createChangeHook(connectorId) {
+      admin();
+      const c = db.connectors.find((x) => x.id === connectorId && x.kind === 'google_sheet');
+      if (!c) throw new ApiError(404, 'not_found', 'Change signals are only for Google Sheet connectors.');
+      const prefix = `igw_hook_${rand(12)}`;
+      c.hook = { prefix, created_at: at(0), created_by: 'admin1' };
+      log('connector.hook_create', 'connector', connectorId, { product_id: c.product_id, prefix });
+      return delay({ prefix, token: `${prefix}_${rand(43)}`, url: 'https://gateway.example.invalid/v1/hooks/sheet-change', service_account_email: 'igw-reader@example-project.iam.gserviceaccount.com' });
+    },
+    async revokeChangeHook(connectorId) {
+      admin();
+      const c = db.connectors.find((x) => x.id === connectorId);
+      if (!c?.hook) throw new ApiError(404, 'not_found', 'No change signal to revoke.');
+      const prefix = c.hook.prefix;
+      c.hook = null;
+      log('connector.hook_revoke', 'connector', connectorId, { product_id: c.product_id, prefix });
+      return delay({ revoked: prefix });
+    },
+    serviceAccount: () => delay({ email: 'igw-reader@example-project.iam.gserviceaccount.com' }),
     async runConnector(connectorId) {
       admin();
       const c = db.connectors.find((x) => x.id === connectorId);

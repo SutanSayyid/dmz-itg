@@ -13,6 +13,7 @@ import Fastify from 'fastify';
 import pg from 'pg';
 import { z } from 'zod';
 import { databaseUrl, parseEncryptionKey, pgConfig, withCredentials } from '@igw/core';
+import { createSheetsReader } from './google';
 import { claimNextRun, executeRun, type PullerDeps } from './run';
 
 const onVercel = Boolean(process.env['VERCEL']);
@@ -23,6 +24,7 @@ const env = z
   .object({
     PULLER_DB_PASSWORD: z.string().min(24),
     CONNECTOR_ENCRYPTION_KEY: z.string().min(1),
+    GOOGLE_SERVICE_ACCOUNT_JSON: z.string().min(2).optional(),
     PULLER_TRIGGER_SECRET: z.string().min(32),
     PULLER_PORT: z.coerce.number().int().default(8002),
   })
@@ -32,6 +34,8 @@ const deps: PullerDeps = {
   gateway: new pg.Pool({ ...pgConfig(withCredentials(databaseUrl('gateway', 'pooled'), 'igw_puller_app', env.PULLER_DB_PASSWORD)), max: 2 }),
   landing: new pg.Pool({ ...pgConfig(databaseUrl('landing', 'direct')), max: 2 }),
   encryptionKey: parseEncryptionKey(env.CONNECTOR_ENCRYPTION_KEY),
+  // Google Sheet connectors (ADR-0013): read-only service account, only if configured.
+  ...(env.GOOGLE_SERVICE_ACCOUNT_JSON ? { sheets: createSheetsReader(env.GOOGLE_SERVICE_ACCOUNT_JSON) } : {}),
 };
 
 const secret = Buffer.from(env.PULLER_TRIGGER_SECRET);

@@ -9,6 +9,7 @@ import { requireRole, sendError } from './http';
 import type { OidcProvider } from './oidc';
 import { registerConnectorRoutes } from './routes/connectors';
 import { registerExploreRoutes } from './routes/explore';
+import { registerPublishRoutes } from './routes/publish';
 import { registerGatewayRoutes } from './routes/gateway';
 import {
   createSession,
@@ -274,6 +275,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerGatewayRoutes(app, { pool, pepper: config.pepper });
   registerConnectorRoutes(app, { pool, encryptionKey: config.encryptionKey, puller: config.puller });
   registerExploreRoutes(app, { pool, explorer: deps.explorer });
+  registerPublishRoutes(app, { pool, puller: config.puller });
 
   deps.extraRoutes?.(app);
   return app;

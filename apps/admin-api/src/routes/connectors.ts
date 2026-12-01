@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { waitUntil } from '@vercel/functions';
 import { connectorPutSchema, encryptSecret, writeAudit } from '@igw/core';
 import { requireRole, sendError } from '../http';
+import { pullerWaker } from '../puller-wake';
 
 /**
  * Pull connectors (US-10, T7, T12). The password is write-only: encrypted with
@@ -25,18 +25,7 @@ export function registerConnectorRoutes(
 ) {
   const { pool, encryptionKey } = deps;
 
-  /**
-   * Cloud only: wake the internal puller service through its Vercel binding.
-   * Locally/on-prem the polling worker picks the run up instead.
-   */
-  const wakePuller = () => {
-    if (!deps.puller) return;
-    const call = fetch(new URL('internal/drain', deps.puller.url), {
-      method: 'POST',
-      headers: { 'x-igw-trigger': deps.puller.secret },
-    }).then(() => undefined, (err: unknown) => app.log.warn({ reason: err instanceof Error ? err.message : 'unknown' }, 'puller trigger failed'));
-    waitUntil(call);
-  };
+  const wakePuller = pullerWaker(app, deps.puller);
   const read = { preHandler: requireRole('viewer') };
   const write = { preHandler: requireRole('admin') };
   const actor = (r: FastifyRequest) => r.session!.username;

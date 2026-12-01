@@ -103,6 +103,41 @@ export interface Dataset {
   scope: string;
   description: string;
   columns: string[];
+  /** 'curated': defined in code by a reviewed migration. 'published': chosen by an admin from pulled data. */
+  kind: 'curated' | 'published';
+  source_landing_table: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+/** Publish a pulled landing table as a dataset (Phase 6b, ADR-0012). */
+export const datasetPublishSchema = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]{2,62}$/, 'Lower-case letters, digits and _; start with a letter; 3-63 characters'),
+  description: text(300).min(1, 'Say what the dataset holds'),
+  landing_table: z.string().regex(/^[a-z][a-z0-9_]{0,62}$/, 'Pick a pulled table'),
+  columns: z
+    .array(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/))
+    .min(1, 'Pick at least one column')
+    .max(100)
+    .refine((c) => new Set(c).size === c.length, 'Duplicate column'),
+});
+export type DatasetPublish = z.input<typeof datasetPublishSchema>;
+
+export const datasetUnpublishSchema = z.object({
+  confirm_name: z.string().max(64),
+});
+export type DatasetUnpublish = z.input<typeof datasetUnpublishSchema>;
+
+export interface LandingTable {
+  landing_table: string;
+  product_id: string;
+  product_name: string;
+  source_table: string;
+  row_count: number;
+  loaded_at: string;
+  /** kind is null when the column type cannot be published (binary, JSON, time of day). */
+  columns: { name: string; type: string; kind: string | null }[];
+  published_as: string[];
 }
 
 export interface AuditEventView {

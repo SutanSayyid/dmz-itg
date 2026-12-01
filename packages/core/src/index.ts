@@ -29,14 +29,21 @@ export * from './schemas';
 export { DATASET_NAME, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decodeCursor, encodeCursor } from './datasets';
 export {
   AGGREGATES,
+  COLUMN_KINDS,
+  COLUMN_NAME,
   DATASET_DEFS,
   MAX_AGGREGATE_ROWS,
   QueryError,
   buildAggregateQuery,
   buildRowQuery,
   isAggregate,
+  kindForSourceType,
+  listDatasetDefs,
+  loadDatasetDef,
   parseQuerySpec,
+  publishedDef,
   type ColumnDef,
+  type ColumnKind,
   type DatasetDef,
   type QuerySpec,
 } from './query';

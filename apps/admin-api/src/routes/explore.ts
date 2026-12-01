@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import {
-  DATASET_DEFS,
   DEFAULT_PAGE_SIZE,
   QueryError,
   buildAggregateQuery,
   buildRowQuery,
   isAggregate,
+  listDatasetDefs,
+  loadDatasetDef,
   parseQuerySpec,
   writeAudit,
 } from '@igw/core';
@@ -35,19 +36,16 @@ export function registerExploreRoutes(app: FastifyInstance, deps: { pool: Pool; 
     sendError(reply, request, 503, 'explore_off', 'Explore is not configured on this deployment.');
 
   app.get('/api/explore/datasets', { preHandler: requireRole('viewer') }, async () => {
-    const { rows } = await pool.query<{ name: string; description: string }>('SELECT name, description FROM datasets ORDER BY name');
-    return rows
-      .filter((d) => DATASET_DEFS[d.name])
-      .map((d) => ({ ...d, columns: DATASET_DEFS[d.name]!.columns.map((c) => ({ name: c.name, type: c.kind })) }));
+    const all = await listDatasetDefs(pool);
+    return all.map((d) => ({ name: d.name, description: d.description, kind: d.kind, columns: d.def.columns.map((c) => ({ name: c.name, type: c.kind })) }));
   });
 
   // Structured query: exactly the /v1 parameters, so the preview IS what a key would get.
   app.post<{ Body: { dataset?: unknown; params?: unknown } }>('/api/explore/query', { preHandler: requireRole('viewer') }, async (request, reply) => {
     if (!explorer) return off(request, reply);
     const name = typeof request.body?.dataset === 'string' ? request.body.dataset : '';
-    const def = DATASET_DEFS[name];
-    const listed = def ? (await pool.query('SELECT 1 FROM datasets WHERE name = $1', [name])).rowCount : 0;
-    if (!def || !listed) return sendError(reply, request, 404, 'not_found', 'Not found.');
+    const def = await loadDatasetDef(pool, name);
+    if (!def) return sendError(reply, request, 404, 'not_found', 'Not found.');
     const raw = request.body?.params;
     if (raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw))) {
       return sendError(reply, request, 400, 'bad_request', 'params must be an object of strings.');

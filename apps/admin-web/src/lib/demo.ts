@@ -6,7 +6,7 @@
  * revoke, allowlisted scopes, rotation grace) so the screens behave honestly.
  * The real build does not include this file.
  */
-import type { ApiKeyMeta, AuditEventView, Connector, ConnectorRun, Dataset, KeyStatus, NewApiKey, Overview, Product } from '@igw/core/schemas';
+import type { ApiKeyMeta, AuditEventView, Connector, ConnectorRun, Dataset, KeyStatus, LandingTable, NewApiKey, Overview, Product } from '@igw/core/schemas';
 import { ApiError, type ExploreDataset, type ExploreResult, type GatewayApi, type Me, type Role, type ScopeGrant } from './api';
 
 const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -36,14 +36,42 @@ const datasets: Dataset[] = [
     scope: 'read:dataset.regional_targets',
     description: 'Yearly revenue target per sales region',
     columns: ['year', 'region', 'target_amount_idr'],
+    kind: 'curated', source_landing_table: null, created_by: null, created_at: at(-60 * D),
   },
   {
     name: 'sales_summary',
     scope: 'read:dataset.sales_summary',
     description: 'Monthly order count and revenue per sales region',
     columns: ['month', 'region', 'order_count', 'total_amount_idr'],
+    kind: 'curated', source_landing_table: null, created_by: null, created_at: at(-60 * D),
   },
 ];
+
+/** A pulled table the preview can publish (synthetic). */
+const demoLanding: LandingTable[] = [
+  {
+    landing_table: 'field_sales__orders', product_id: 'demo', product_name: 'Field Sales', source_table: 'orders', row_count: 60,
+    loaded_at: at(-2 * H), published_as: [],
+    columns: [
+      { name: 'order_id', type: 'uuid', kind: 'text' },
+      { name: 'created_at', type: 'timestamp with time zone', kind: 'timestamp' },
+      { name: 'region', type: 'text', kind: 'text' },
+      { name: 'amount', type: 'numeric(14,2)', kind: 'numeric' },
+      { name: 'raw_payload', type: 'jsonb', kind: null },
+    ],
+  },
+];
+const demoOrders = REGIONS_FOR_ORDERS().flatMap((region, r) =>
+  Array.from({ length: 12 }, (_, i) => ({
+    order_id: crypto.randomUUID(),
+    created_at: new Date(Date.UTC(2025, i, 1 + r)).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    region,
+    amount: String((120_000 + r * 15_000 + i * 2_500).toFixed(2)),
+  })),
+);
+function REGIONS_FOR_ORDERS() {
+  return ['Jakarta', 'Surabaya', 'Bandung', 'Medan', 'Makassar'];
+}
 
 const exploreDefs: ExploreDataset[] = [
   {
@@ -403,6 +431,38 @@ export function createDemoApi(): GatewayApi & { setRole(role: Role): void; role:
     datasets: () => delay(datasets),
     exploreDatasets: () => delay(exploreDefs),
     exploreQuery: (dataset, params) => delay(demoQuery(dataset, params)),
+    landingTables: () => delay(demoLanding),
+    async publishDataset(body) {
+      admin();
+      const t = demoLanding.find((x) => x.landing_table === body.landing_table);
+      if (!t) throw new ApiError(400, 'invalid', 'Check the highlighted fields.', { landing_table: 'Pick a pulled table' });
+      if (!/^[a-z][a-z0-9_]{2,62}$/.test(body.name)) throw new ApiError(400, 'invalid', 'Check the highlighted fields.', { name: 'Lower-case letters, digits and _' });
+      if (datasets.some((d) => d.name === body.name)) throw new ApiError(400, 'invalid', 'Check the highlighted fields.', { name: 'A dataset with this name already exists' });
+      const cols = t.columns.filter((c) => c.kind && body.columns.includes(c.name));
+      datasets.push({
+        name: body.name, scope: `read:dataset.${body.name}`, description: body.description, columns: cols.map((c) => c.name),
+        kind: 'published', source_landing_table: t.landing_table, created_by: 'admin1', created_at: at(0),
+      });
+      datasets.sort((a, b) => a.name.localeCompare(b.name));
+      exploreDefs.push({ name: body.name, description: body.description, kind: 'published', columns: cols.map((c) => ({ name: c.name, type: c.kind as 'text' })) });
+      sampleRows[body.name] = demoOrders.map((o) => Object.fromEntries(cols.map((c) => [c.name, o[c.name as keyof typeof o]])));
+      t.published_as.push(body.name);
+      log('dataset.publish', 'dataset', body.name, { landing_table: t.landing_table, columns: body.columns });
+      return delay({ name: body.name });
+    },
+    async unpublishDataset(name, confirmName) {
+      admin();
+      const i = datasets.findIndex((d) => d.name === name && d.kind === 'published');
+      if (i < 0 || confirmName !== name) throw new ApiError(400, 'invalid', 'Type the dataset name to confirm');
+      datasets.splice(i, 1);
+      const e = exploreDefs.findIndex((d) => d.name === name);
+      if (e >= 0) exploreDefs.splice(e, 1);
+      for (const t of demoLanding) t.published_as = t.published_as.filter((x) => x !== name);
+      const before = db.scopes.length;
+      db.scopes = db.scopes.filter((s) => s.scope !== `read:dataset.${name}`);
+      log('dataset.unpublish', 'dataset', name, {});
+      return delay({ name, revoked_from_products: before - db.scopes.length });
+    },
     exploreSql: () =>
       Promise.reject(new ApiError(501, 'demo', 'The design preview has no database, so SQL cannot run here. The query builder works on sample rows.')),
     audit: (productId) => delay(productId ? db.audit.filter((e) => e.details['product_id'] === productId) : db.audit),

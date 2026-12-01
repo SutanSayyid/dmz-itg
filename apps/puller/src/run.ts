@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { TABLE_NAME, decryptSecret, writeAudit } from '@igw/core';
+import { COLUMN_NAME, TABLE_NAME, decryptSecret, writeAudit } from '@igw/core';
 
 /**
  * One pull run (US-10, ADR-0005, T12/S25):
@@ -178,6 +178,11 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
       lc.release();
     }
 
+    // ---- 5: landing catalog + published datasets (Phase 6b, ADR-0012) -----
+    const refreshed = await refreshCatalogAndPublished(gateway, {
+      runId, connectorId, productId: c.product_id, slug, extracted,
+    });
+
     const total = copied.reduce((s, x) => s + x.rows, 0);
     await gateway.query(
       `UPDATE connector_runs SET status = 'succeeded', finished_at = now(), rows_copied = $2, tables_copied = $3 WHERE id = $1`,
@@ -185,7 +190,7 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
     );
     await writeAudit(gateway, {
       actorType: 'system', actorId: 'puller', action: 'connector.run', targetType: 'connector', targetId: connectorId,
-      details: { product_id: c.product_id, run_id: runId, status: 'succeeded', rows: total, tables: copied },
+      details: { product_id: c.product_id, run_id: runId, status: 'succeeded', rows: total, tables: copied, ...(refreshed.length ? { published: refreshed } : {}) },
     });
     log(`run ${runId}: copied ${total} rows (${copied.map((x) => x.landing_table).join(', ')})`);
     return 'succeeded';
@@ -202,4 +207,68 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
     log(`run ${runId}: failed: ${message}`);
     return 'failed';
   }
+}
+
+const PUBLISH_BATCH = 1000;
+
+/**
+ * After landing is committed: record what was loaded (landing_tables), then
+ * replace the rows of every dataset published from those tables, all in one
+ * gateway transaction. Only the columns the admin chose are copied; values
+ * stay text (exactly as read) and are cast by the dataset definition on read.
+ */
+async function refreshCatalogAndPublished(
+  gateway: pg.Pool,
+  run: {
+    runId: string;
+    connectorId: string;
+    productId: string;
+    slug: string;
+    extracted: { table: string; columns: { name: string; type: string }[]; rows: (string | null)[][] }[];
+  },
+): Promise<{ dataset: string; rows: number }[]> {
+  const done: { dataset: string; rows: number }[] = [];
+  const g = await gateway.connect();
+  try {
+    await g.query('BEGIN');
+    for (const t of run.extracted) {
+      const landingTable = `${run.slug}__${t.table}`;
+      await g.query(
+        `INSERT INTO landing_tables (landing_table, product_id, connector_id, source_table, columns, row_count, run_id, loaded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+         ON CONFLICT (landing_table) DO UPDATE SET product_id = EXCLUDED.product_id, connector_id = EXCLUDED.connector_id,
+           source_table = EXCLUDED.source_table, columns = EXCLUDED.columns, row_count = EXCLUDED.row_count,
+           run_id = EXCLUDED.run_id, loaded_at = EXCLUDED.loaded_at`,
+        [landingTable, run.productId, run.connectorId, t.table, JSON.stringify(t.columns), t.rows.length, run.runId],
+      );
+      const published = await g.query<{ name: string; column_kinds: { name: string }[] }>(
+        `SELECT name, column_kinds FROM datasets WHERE kind = 'published' AND source_landing_table = $1`,
+        [landingTable],
+      );
+      for (const d of published.rows) {
+        const index = d.column_kinds.map((pc) => {
+          const i = t.columns.findIndex((sc) => sc.name === pc.name);
+          if (!COLUMN_NAME.test(pc.name) || i < 0) throw new RunRefused(`Published dataset ${d.name}: column ${pc.name} is no longer in ${landingTable}`);
+          return { name: pc.name, i };
+        });
+        await g.query('DELETE FROM published.rows WHERE dataset = $1', [d.name]);
+        for (let start = 0; start < t.rows.length; start += PUBLISH_BATCH) {
+          const docs = t.rows.slice(start, start + PUBLISH_BATCH).map((r) => JSON.stringify(Object.fromEntries(index.map((x) => [x.name, r[x.i]]))));
+          await g.query(
+            `INSERT INTO published.rows (dataset, row_id, data)
+             SELECT $1, $2::bigint + ord, doc FROM unnest($3::jsonb[]) WITH ORDINALITY AS u(doc, ord)`,
+            [d.name, start, docs],
+          );
+        }
+        done.push({ dataset: d.name, rows: t.rows.length });
+      }
+    }
+    await g.query('COMMIT');
+  } catch (err) {
+    await g.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    g.release();
+  }
+  return done;
 }

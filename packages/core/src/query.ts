@@ -8,14 +8,15 @@
  * definition is a 400.
  */
 
-export type ColumnKind = 'text' | 'integer' | 'numeric' | 'month';
+export type ColumnKind = 'text' | 'integer' | 'numeric' | 'month' | 'date' | 'timestamp' | 'boolean';
+export const COLUMN_KINDS: readonly ColumnKind[] = ['text', 'integer', 'numeric', 'month', 'date', 'timestamp', 'boolean'];
 
 export interface ColumnDef {
   name: string;
   kind: ColumnKind;
   /** Fixed SQL for the stored column. */
   source: string;
-  /** Fixed SQL for how the value is returned (text for exact numerics and months). */
+  /** Fixed SQL for how the value is returned (text for exact numerics, months, dates and times). */
   select: string;
 }
 
@@ -23,14 +24,112 @@ export interface DatasetDef {
   /** Fixed, schema-qualified table. */
   table: string;
   columns: readonly ColumnDef[];
+  /**
+   * Published datasets share one table (published.rows): every query is also
+   * restricted to `<column> = <value>`, with the value as a bind parameter.
+   */
+  partition?: { column: string; value: string };
 }
 
-const col = (name: string, kind: ColumnKind): ColumnDef => ({
-  name,
-  kind,
-  source: name,
-  select: kind === 'month' ? `to_char(${name}, 'YYYY-MM')` : kind === 'numeric' ? `${name}::text` : name,
-});
+/** Column names that may appear in SQL: lower-case identifiers, and never the internal row_id. */
+export const COLUMN_NAME = /^[a-z][a-z0-9_]{0,62}$/;
+const RESERVED_COLUMNS = new Set(['row_id']);
+
+const returned = (expr: string, kind: ColumnKind) =>
+  kind === 'month'
+    ? `to_char(${expr}, 'YYYY-MM')`
+    : kind === 'date'
+      ? `to_char(${expr}, 'YYYY-MM-DD')`
+      : kind === 'timestamp'
+        ? `to_char(${expr} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+        : kind === 'numeric'
+          ? `${expr}::text`
+          : expr;
+
+const col = (name: string, kind: ColumnKind): ColumnDef => ({ name, kind, source: name, select: returned(name, kind) });
+
+/** SQL type a value of this kind is compared as. */
+const PG_TYPE: Record<ColumnKind, string> = {
+  text: 'text',
+  integer: 'numeric',
+  numeric: 'numeric',
+  month: 'date',
+  date: 'date',
+  timestamp: 'timestamptz',
+  boolean: 'boolean',
+};
+/** SQL type a published (JSON) value is read back as. */
+const STORED_TYPE: Record<ColumnKind, string> = { ...PG_TYPE, integer: 'bigint' };
+
+/**
+ * Definition of a dataset published from a landing table (Phase 6b, ADR-0012).
+ * Values live as JSON in published.rows; each column is read back with a fixed
+ * cast. Column names were checked when the dataset was published and are
+ * checked again here, so only [a-z0-9_] names ever reach the SQL text.
+ */
+export function publishedDef(name: string, columns: readonly { name: string; kind: ColumnKind }[]): DatasetDef {
+  if (!DATASET_NAME_PATTERN.test(name)) throw new Error('Invalid published dataset name');
+  return {
+    table: 'published.rows',
+    partition: { column: 'dataset', value: name },
+    columns: columns.map((c) => {
+      if (!COLUMN_NAME.test(c.name) || RESERVED_COLUMNS.has(c.name) || !COLUMN_KINDS.includes(c.kind)) {
+        throw new Error('Invalid published column');
+      }
+      const source = c.kind === 'text' ? `(data->>'${c.name}')` : `(data->>'${c.name}')::${STORED_TYPE[c.kind]}`;
+      return { name: c.name, kind: c.kind, source, select: returned(source, c.kind) };
+    }),
+  };
+}
+
+const DATASET_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
+
+interface Queryable {
+  query: <R extends Record<string, unknown>>(text: string, params?: unknown[]) => Promise<{ rows: R[] }>;
+}
+
+/**
+ * The definition for an allowlisted dataset, or undefined. A dataset must be in
+ * the datasets table (the allowlist) AND be either defined in code (curated) or
+ * published by an admin.
+ */
+export async function loadDatasetDef(db: Queryable, name: string): Promise<DatasetDef | undefined> {
+  if (!DATASET_NAME_PATTERN.test(name)) return undefined;
+  const { rows } = await db.query<{ kind: string; column_kinds: { name: string; kind: ColumnKind }[] | null }>(
+    'SELECT kind, column_kinds FROM datasets WHERE name = $1',
+    [name],
+  );
+  const row = rows[0];
+  if (!row) return undefined;
+  if (row.kind === 'curated') return DATASET_DEFS[name];
+  if (row.kind === 'published' && row.column_kinds) return publishedDef(name, row.column_kinds);
+  return undefined;
+}
+
+/** Every allowlisted dataset with its definition, in name order. */
+export async function listDatasetDefs(db: Queryable): Promise<{ name: string; description: string; kind: string; def: DatasetDef }[]> {
+  const { rows } = await db.query<{ name: string; description: string; kind: string; column_kinds: { name: string; kind: ColumnKind }[] | null }>(
+    'SELECT name, description, kind, column_kinds FROM datasets ORDER BY name',
+  );
+  return rows.flatMap((r) => {
+    const def = r.kind === 'curated' ? DATASET_DEFS[r.name] : r.kind === 'published' && r.column_kinds ? publishedDef(r.name, r.column_kinds) : undefined;
+    return def ? [{ name: r.name, description: r.description, kind: r.kind, def }] : [];
+  });
+}
+
+/**
+ * Which kind a landing column (Postgres type from the source) can be published as.
+ * undefined: not publishable (binary, JSON, time of day).
+ */
+export function kindForSourceType(pgType: string): ColumnKind | undefined {
+  if (/^(smallint|integer|bigint)$/.test(pgType)) return 'integer';
+  if (/^(real|double precision|numeric(\(\d+,\d+\))?)$/.test(pgType)) return 'numeric';
+  if (/^(text|uuid|character varying(\(\d+\))?|character(\(\d+\))?)$/.test(pgType)) return 'text';
+  if (pgType === 'date') return 'date';
+  if (/^timestamp with(out)? time zone$/.test(pgType)) return 'timestamp';
+  if (pgType === 'boolean') return 'boolean';
+  return undefined;
+}
 
 export const DATASET_DEFS: Readonly<Record<string, DatasetDef>> = {
   sales_summary: {
@@ -66,6 +165,9 @@ const VALUE_CHECK: Record<ColumnKind, RegExp> = {
   integer: /^-?\d{1,12}$/,
   numeric: /^-?\d{1,16}(\.\d{1,4})?$/,
   month: /^\d{4}-(0[1-9]|1[0-2])$/,
+  date: /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/,
+  timestamp: /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?)?$/,
+  boolean: /^(true|false)$/,
 };
 
 /**
@@ -95,7 +197,7 @@ export function parseQuerySpec(def: DatasetDef, q: Record<string, string | undef
     const values = m[2] ? [raw] : list(raw);
     if (values.length === 0 || values.length > 50) throw new QueryError(`Filter ${c.name} needs 1 to 50 values`);
     for (const v of values) if (!VALUE_CHECK[c.kind].test(v)) throw new QueryError(`Invalid value for ${c.name}`);
-    if (m[2] && c.kind === 'text') throw new QueryError(`${c.name} does not support range filters`);
+    if (m[2] && (c.kind === 'text' || c.kind === 'boolean')) throw new QueryError(`${c.name} does not support range filters`);
     spec.filters.push({ column: c.name, op: (m[2] as FilterOp | undefined) ?? (values.length > 1 ? 'in' : 'eq'), values });
   }
   if (q['group_by'] !== undefined) {
@@ -142,17 +244,22 @@ function whereClause(def: DatasetDef, spec: QuerySpec, next: number) {
     // The placeholder for the value about to be pushed ($next is the first free one).
     const at = `$${next + params.length}`;
     const cast = (v: string) => (c.kind === 'month' ? `${v}-01` : v);
+    const t = PG_TYPE[c.kind];
     if (f.op === 'eq') {
       params.push(cast(f.values[0]!));
-      parts.push(c.kind === 'month' ? `${c.source} = ${at}::date` : `${c.source} = ${at}`);
+      parts.push(`${c.source} = ${at}::${t}`);
     } else if (f.op === 'in') {
       params.push(f.values.map(cast));
-      const t = c.kind === 'month' ? 'date' : c.kind === 'text' ? 'text' : 'numeric';
       parts.push(`${c.source} = ANY(${at}::${t}[])`);
     } else {
       params.push(cast(f.values[0]!));
-      parts.push(`${c.source} ${f.op === 'gte' ? '>=' : '<='} ${at}${c.kind === 'month' ? '::date' : c.kind === 'text' ? '' : '::numeric'}`);
+      parts.push(`${c.source} ${f.op === 'gte' ? '>=' : '<='} ${at}::${t}`);
     }
+  }
+  if (def.partition) {
+    // Fixed column from the definition; the dataset name is a bind parameter.
+    parts.push(`${def.partition.column} = $${next + params.length}`);
+    params.push(def.partition.value);
   }
   return { sql: parts.length ? parts.join(' AND ') : 'true', params };
 }

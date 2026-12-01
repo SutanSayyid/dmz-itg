@@ -3,7 +3,8 @@ import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import {
-  DATASET_DEFS,
+  listDatasetDefs,
+  loadDatasetDef,
   DATASET_NAME,
   DEFAULT_PAGE_SIZE,
   QueryError,
@@ -171,10 +172,10 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
 
   /** Datasets this product may read: scoped AND in the DB allowlist AND known to this code. */
   async function readable(productScopes: string[]): Promise<{ name: string; description: string; columns: { name: string; type: string }[] }[]> {
-    const { rows } = await pool.query<{ name: string; description: string }>('SELECT name, description FROM datasets ORDER BY name');
-    return rows
-      .filter((d) => DATASET_DEFS[d.name] && productScopes.includes(`read:dataset.${d.name}`))
-      .map((d) => ({ name: d.name, description: d.description, columns: DATASET_DEFS[d.name]!.columns.map((c) => ({ name: c.name, type: c.kind })) }));
+    const all = await listDatasetDefs(pool);
+    return all
+      .filter((d) => productScopes.includes(`read:dataset.${d.name}`))
+      .map((d) => ({ name: d.name, description: d.description, columns: d.def.columns.map((c) => ({ name: c.name, type: c.kind })) }));
   }
 
   app.get('/v1/health', (_request, reply) => reply.send({ status: 'ok' }));
@@ -190,9 +191,9 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
     { preHandler: authenticate },
     async (request, reply) => {
       const name = request.params.name;
-      const def = DATASET_NAME.test(name) ? DATASET_DEFS[name] : undefined;
-      const listed = def ? (await pool.query('SELECT 1 FROM datasets WHERE name = $1', [name])).rowCount : 0;
-      if (!def || !listed) return sendError(reply, request, 404, 'not_found', 'Not found.');
+      // Allowlisted (datasets table) and defined: curated in code, or published by an admin.
+      const def = DATASET_NAME.test(name) ? await loadDatasetDef(pool, name) : undefined;
+      if (!def) return sendError(reply, request, 404, 'not_found', 'Not found.');
       request.auditDataset = name;
       if (!request.apiKey!.scopes.includes(`read:dataset.${name}`)) {
         return sendError(reply, request, 403, 'forbidden', 'This key is not allowed to read this dataset.');

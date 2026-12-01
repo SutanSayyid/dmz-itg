@@ -6,7 +6,9 @@ import type {
   ApiKeyMeta,
   AuditEventView,
   Dataset,
+  DatasetPublish,
   KeyCreate,
+  LandingTable,
   KeyRevoke,
   KeyRotate,
   NewApiKey,
@@ -28,7 +30,8 @@ export interface Me {
 export interface ExploreDataset {
   name: string;
   description: string;
-  columns: { name: string; type: 'text' | 'integer' | 'numeric' | 'month' }[];
+  kind?: 'curated' | 'published';
+  columns: { name: string; type: 'text' | 'integer' | 'numeric' | 'month' | 'date' | 'timestamp' | 'boolean' }[];
 }
 
 export interface ExploreResult {
@@ -78,6 +81,9 @@ export interface GatewayApi {
   exploreDatasets(): Promise<ExploreDataset[]>;
   exploreQuery(dataset: string, params: Record<string, string>): Promise<ExploreResult>;
   exploreSql(sql: string): Promise<SqlResult>;
+  landingTables(): Promise<LandingTable[]>;
+  publishDataset(body: DatasetPublish): Promise<{ name: string }>;
+  unpublishDataset(name: string, confirmName: string): Promise<{ name: string; revoked_from_products: number }>;
 }
 
 export class ApiError extends Error {
@@ -155,6 +161,10 @@ export function createHttpApi(): GatewayApi {
     exploreDatasets: () => request('GET', '/api/explore/datasets'),
     exploreQuery: (dataset, params) => request('POST', '/api/explore/query', { dataset, params }),
     exploreSql: (sql) => request('POST', '/api/explore/sql', { sql }),
+    landingTables: () => request('GET', '/api/landing-tables'),
+    publishDataset: (body) => request('POST', '/api/datasets', body),
+    unpublishDataset: (name, confirmName) =>
+      request('POST', `/api/datasets/${encodeURIComponent(name)}/unpublish`, { confirm_name: confirmName }),
     audit: (productId) =>
       request('GET', productId ? `/api/audit?product_id=${encodeURIComponent(productId)}&limit=500` : '/api/audit?limit=500'),
   };

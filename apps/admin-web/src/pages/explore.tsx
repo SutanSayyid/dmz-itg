@@ -179,8 +179,8 @@ function Builder({ def }: { def: ExploreDataset }) {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="eq">is</SelectItem>
-                    {col.type !== 'text' && <SelectItem value="gte">from</SelectItem>}
-                    {col.type !== 'text' && <SelectItem value="lte">to</SelectItem>}
+                    {col.type !== 'text' && col.type !== 'boolean' && <SelectItem value="gte">from</SelectItem>}
+                    {col.type !== 'text' && col.type !== 'boolean' && <SelectItem value="lte">to</SelectItem>}
                   </SelectContent>
                 </Select>
                 <Button variant="ghost" size="icon" aria-label="Remove filter" onClick={() => setFilters((all) => all.filter((x) => x.id !== f.id))}>
@@ -189,7 +189,8 @@ function Builder({ def }: { def: ExploreDataset }) {
                 <Input
                   aria-label={`${f.column} value`}
                   className="col-span-3 h-9 font-mono text-[13px]"
-                  placeholder={col.type === 'month' ? '2025-06' : f.op === 'eq' ? 'one value, or several separated by commas' : 'value'}
+                  placeholder={
+                    col.type === 'month' ? '2025-06' : col.type === 'date' ? '2025-06-30' : col.type === 'timestamp' ? '2025-06-30T08:00:00Z' : col.type === 'boolean' ? 'true or false' : f.op === 'eq' ? 'one value, or several separated by commas' : 'value'}
                   value={f.value}
                   onChange={(e) => set({ value: e.target.value })}
                 />
@@ -436,6 +437,11 @@ function SqlConsole({ def }: { def: ExploreDataset }) {
   const [sql, setSql] = useState(() => {
     const dim = def.columns.find((c) => c.type === 'text')?.name;
     const num = def.columns.find((c) => isNumericType(c.type))?.name;
+    if (def.kind === 'published') {
+      // Published rows are JSON objects in one shared table, one dataset per name.
+      const cols = def.columns.map((c) => `data->>'${c.name}' AS ${c.name}`).join(',\n       ');
+      return `SELECT ${cols}\nFROM published.rows\nWHERE dataset = '${def.name}'\nLIMIT 50`;
+    }
     return dim && num
       ? `SELECT ${dim}, sum(${num}) AS total\nFROM curated.${def.name}\nGROUP BY ${dim}\nORDER BY total DESC`
       : `SELECT *\nFROM curated.${def.name}\nLIMIT 50`;

@@ -86,7 +86,7 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: { pool: Pool; 
   // ---- Datasets (read-only allowlist) -------------------------------------
   app.get('/api/datasets', read, async () => {
     const { rows } = await pool.query<{ name: string; description: string; columns: string[] }>(
-      'SELECT name, description, columns FROM datasets ORDER BY name',
+      'SELECT name, description, columns, kind, source_landing_table, created_by, created_at FROM datasets ORDER BY name',
     );
     return rows.map((r) => ({ ...r, scope: `read:dataset.${r.name}` }));
   });

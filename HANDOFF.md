@@ -1,61 +1,55 @@
 # Handoff   2026-12-01   by builder (+ Claude)
 
 ## Goal of this session
-1. Fix the cloud sign-in error.
-2. Add GitHub sign-in.
-3. Phase 6b: publish pulled product data as datasets that other products and dashboards can query with a key.
+1. Fix cloud sign-in.
+2. Publish pulled data as datasets (6b).
+3. Take in an actively edited Google Sheet with updates on every edit (6c).
 
 ## Done
-- **Sign-in fixed (live):**
-  - Cause: Neon Auth only accepts the client secret in the Authorization header (`client_secret_basic`); our OIDC library sent it in the form body, so every Google sign-in ended in "Sign-in failed or expired".
-  - Fixed and deployed. A test with a stand-in issuer fails without the fix and passes with it.
-  - Your sign-ins at 08:13 and 08:16 UTC then passed Neon Auth but were refused as "not on the admin list" (see Broken or risky).
-- **Clearer audit on refused sign-ins:** they now record which check failed (unverified email vs not on the list) and the OAuth error code.
-- **Phase 6b, publish pulled data (ADR-0012), live on Vercel:**
-  - **Catalog:** the puller records every table it loads (`landing_tables`).
-  - **Publish (admins only):** Datasets → "Publish pulled table" → pick a pulled table, tick the columns to expose (none by default; binary and JSON can't be ticked), name it, Publish. A pull starts and fills the rows; every later pull refreshes them.
-  - **Read:** the dataset is on the allowlist like the curated ones. Grant it to a product on its Datasets tab, then the product reads it at `/v1/datasets/<name>` with filters, group by and sums. Explore and the SQL console work on it too.
-  - **Unpublish:** type the name to confirm. The rows and every product's grant are removed. Curated datasets can't be removed, even by an admin database role.
-  - **Live check on Vercel + Neon:**
-    - A pull of 500 rows; the catalog lists the columns with kinds; publish → refresh run succeeded.
-    - A key without the scope gets 403. With the scope, grouped totals equal the product database's own answer, and the unticked `order_id` never appears.
-    - Explore works. Unpublish → 404, and both actions are audited.
-- **Test fixes:** S17 could move the audit ID sequence backwards (floating-point `log()`), which made 19 tests fail on repeated runs. Now exact.
-- 145 tests passing locally (Docker), plus lint, type checks and build.
+- **Sign-in (live):**
+  - The token exchange now uses `client_secret_basic`, which Neon Auth requires.
+  - If the ID token lacks the email claims, they are read from the UserInfo endpoint (subject must match); `email_verified` sent as the string "true" is accepted.
+  - Your email is set in `ROLE_ADMIN_EMAILS` on Vercel.
+  - Refused sign-ins record which check failed: claim names and types only, never values.
+- **6b, publish pulled tables (ADR-0012), live:** Datasets → Publish pulled table. Live-tested on Vercel + Neon.
+- **6c, Google Sheets (ADR-0013), live except the Google credential:**
+  - **Connection:** product → Data pull → **Google Sheet**: sheet link + tab names. Read-only via a Google service account; row 1 = column names; values land as text.
+  - **"Update on every edit":** shows a one-time Apps Script to paste into the sheet. On each edit it sends a "changed" signal (no data) to `/v1/hooks/sheet-change`, and the gateway pulls the sheet. Edits made during a pull trigger exactly one more pull.
+  - **Types:** when publishing, sheet columns can be set to numeric, date, boolean and so on. A pull that meets a bad value fails, names the row and column, and keeps the previous rows served.
+  - **Live test on Vercel:** sheet connector saved → hook created → simulated edit accepted (202) → the data service woke the puller → the run started "by sheet-change". It stopped at "Google Sheets is not configured", as expected until the credential is added. A wrong token gets 401; the token is never returned again.
+- 159 tests passing locally (Docker), plus lint, type checks and build.
 
 ## Not done / in progress
-- **GitHub sign-in:** Neon has no shared GitHub app, so it needs a GitHub OAuth app you own (steps below). The "Continue with GitHub" button stays on the sign-in page and errors until that is set up.
-- Phase 5: overview 401/403/429 counts, CSV export, CI, review pack.
-- .env.example is still blocked by the repo's deny rule (EXPLORER_DB_PASSWORD needs adding).
+- **Google credential (you, see below):** without it, sheet pulls fail with a clear message.
+- Scheduled (fallback) pulls don't fire on their own on Vercel; only Run now, publishing and sheet signals wake the puller. Needs Vercel Cron or Schedules (Hobby: legacy cron once a day; Schedules every 15 minutes, per Vercel's docs, needs verification).
+- The "No access" page still mentions groups in email-list mode (wording only).
+- Phase 5 (overview counts, CSV export, CI, review pack). .env.example is still blocked by the deny rule; it needs EXPLORER_DB_PASSWORD, GOOGLE_SERVICE_ACCOUNT_JSON, GOOGLE_SERVICE_ACCOUNT_EMAIL and DATA_API_PUBLIC_URL added.
 
 ## Decisions made (and why)
-- Published data is copied into the gateway database (one shared `published.rows` table), because the data API cannot reach landing and must not create tables at runtime. Recorded in ADR-0012 for EA review: admins can now add allowlist entries, not only migrations.
-- Values are kept as exact text and cast per column kind on read. New column kinds: date, timestamp, boolean.
-- No new dependencies.
+- Instant updates via a change signal, not data push: data still only moves by pull. Recorded as an exception to ADR-0005 in ADR-0013, for IT security.
+- No Google SDK: Node's crypto signs the service-account assertion. No new dependencies.
+- The data API role gets exactly one new right: EXECUTE on `connector_change_ping()`. It still cannot read connectors.
 
 ## Broken or risky right now
-- **You are not an admin yet:** `ROLE_ADMIN_EMAILS` on Vercel still holds the placeholder (overwritten by me earlier). Set it to the Google email you sign in with (Vercel → dmz-itg → Settings → Environment Variables), then redeploy.
-- Publishing a column exposes it to every product later granted that dataset. Leave out personal data (ORG_STANDARDS: personal-data tables must be listed in DATA_CONTRACT.md).
-- Google sign-in uses Neon's shared development app (shows Neon branding). Production needs a company-owned app.
+- Everything sheet-related is untested against real Google until the service account exists. The reader is tested against a stand-in Google that checks the signed request.
+- The hook token sits in the sheet's script, visible to the sheet's editors. It can only trigger a re-read of that sheet.
+- Neon Auth and Google sign-in use shared development apps; production needs company-owned ones.
 
 ## Next steps (in order)
-1. You: set `ROLE_ADMIN_EMAILS`, redeploy, sign in with Google.
-2. You (optional): GitHub sign-in, steps below.
-3. Try it: product → Data pull → Run now; Datasets → Publish pulled table; grant it to another product; Generate key; call the URL Explore shows.
-4. Phase 5.
+1. You: create the Google service account and add it to Vercel (below), then redeploy.
+2. You: on a product, Data pull → Google Sheet → paste the link and tabs → Save → Run now. Expect "Succeeded".
+3. You: "Turn on" under Update on every edit → paste the script into the sheet (Extensions → Apps Script) → run `igwInstall` once → edit a cell. A run "by sheet-change" should appear within seconds.
+4. Datasets → Publish pulled table → pick the sheet's table and set column types → grant to a product → generate a key → use the URL Explore shows.
+5. Me: scheduler on Vercel, the "No access" wording, then Phase 5.
 
-## GitHub sign-in (your GitHub account, about 5 minutes)
-1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.
-   - Homepage URL: `https://dmz-itg.vercel.app`
-   - Authorization callback URL: the Neon Auth URL (`OIDC_ISSUER_URL` in Vercel) followed by `/callback/github`.
-2. Copy the Client ID; generate a client secret.
-3. Neon Console → project → Auth → OAuth providers → GitHub → use your own credentials (paste both). Or, from a terminal on your laptop with the Neon CLI:
-
-```bash
-neon neon-auth oauth-provider add --project-id ancient-haze-86663028 --branch production --provider-id github --oauth-client-id <client id> --oauth-client-secret-file <file holding the secret>
-```
-
-4. Your GitHub account's primary email must be verified and on `ROLE_ADMIN_EMAILS`.
+## Google service account (once, about 10 minutes)
+1. console.cloud.google.com → create (or pick) a project → APIs & Services → enable **Google Sheets API**.
+2. IAM & Admin → Service accounts → Create (no roles needed) → Keys → Add key → **JSON** → download.
+3. Vercel → dmz-itg → Settings → Environment Variables (Production and Preview):
+   - `GOOGLE_SERVICE_ACCOUNT_JSON`: the whole file contents, **Sensitive**.
+   - `GOOGLE_SERVICE_ACCOUNT_EMAIL`: the account's email, for example `igw-reader@<project>.iam.gserviceaccount.com`.
+4. Redeploy. Share each sheet with that email as **Viewer**.
+Do not paste the key into chat or commit it.
 
 ## Commands to verify the current state
 ```bash
@@ -76,8 +70,7 @@ IGW_DB_SOURCE=local npm run dev
 Neon from a machine without port 5432: `npm run neon:setup`.
 
 ## Questions for a human
-- Is a raw SQL console acceptable in production, or only in test environments? (ADR-0011)
-- May admins add datasets from pulled data in production, and should personal-data columns be blocked automatically from DATA_CONTRACT.md? (ADR-0012)
-- Confirm: is IT's on-prem Postgres only the landing zone for data pulled from cloud DBs?
-- Which identity provider will production use?
-- Who in IT owns DMZ placement and the penetration test?
+- IT security: may the DMZ data API accept sheet change signals (`/v1/hooks/sheet-change`) in production? (ADR-0013)
+- Who owns the production Google service account, and which sheets may it read?
+- Is a raw SQL console acceptable in production? (ADR-0011) May admins publish pulled data in production? (ADR-0012)
+- Confirm: is IT's on-prem Postgres only the landing zone? Which identity provider will production use?

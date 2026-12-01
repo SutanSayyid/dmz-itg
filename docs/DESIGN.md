@@ -53,7 +53,7 @@ Key flows:
 | datasets | Allowlist of readable datasets: curated (seeded by migration) or published by an admin (ADR-0012) | name, source_view, columns (json), description, kind, source_landing_table, column_kinds, created_by, created_at | Low |
 | landing_tables | What the puller last loaded into landing (catalog for publishing, ADR-0012) | landing_table, product_id, connector_id, source_table, columns (json), row_count, run_id, loaded_at | Low |
 | published.rows | Rows of published datasets, refreshed after each pull (ADR-0012) | dataset, row_id, data (jsonb) | As the source |
-| connectors | Pull sources | id, product_id, host, port, database, username, password_encrypted (bytea), tables (json), schedule_minutes, enabled | High |
+| connectors | Pull sources: PostgreSQL databases or Google Sheets (ADR-0013) | id, product_id, kind, host, port, database, username, password_encrypted (bytea), spreadsheet_id, sheet_tabs, tables (json), schedule_minutes, enabled, hook_key_id, hook_hash (HMAC), change_pending | High |
 | connector_runs | Puller history | id, connector_id, started_at, finished_at, status, rows_copied, error_message (sanitised) | Low |
 | audit_events | Append-only audit log | id, at, actor_type (admin/key/system), actor_id, action, target_type, target_id, ip, details (json, no secrets) | Medium |
 | admin_sessions | Server-side admin sessions (ADR-0007) | id_hash (SHA-256 of cookie value), user_sub, username, email, roles, csrf_token, created_at, last_seen_at, expires_at, ip | High |
@@ -70,6 +70,7 @@ Curated (MVP): a seeded synthetic view `curated.sales_summary` in the gateway DB
 | GET | /v1/health | none | Returns `{status:"ok"}` only; no version or internals |
 | GET | /v1/datasets | key | Lists datasets this key's product is scoped for |
 | GET | /v1/datasets/{name}?page_size=&cursor= | key + scope | Keyset pagination, page_size 1-500, columns from allowlist only. Filters `f.<col>=a,b`, `f.<col>.gte/lte=` (ADR-0011) |
+| POST | /v1/hooks/sheet-change | hook token | Change signal from a Google Sheet (ADR-0013): queues one pull, returns no data; 401 for any token problem |
 | GET | /v1/datasets/{name}?group_by=&sum=&avg=&min=&max=&count=1&order_by=&limit= | key + scope | Grouped mode (ADR-0011): one response, at most 1,000 groups; columns from the allowlist only, values as bind parameters |
 
 Errors are uniform JSON `{error: {code, message, request_id}}`; no stack traces. 401 for any key problem (missing, malformed, unknown, expired, revoked: same message, so an attacker cannot tell which). 403 for missing scope. 429 with Retry-After.
@@ -82,7 +83,8 @@ All paths below are prefixed with `/api`. `/health`; `/auth/login`, `/auth/callb
 `/products/{id}/connector` (GET, PUT), `/connectors/{id}/run` (POST), `/connectors/{id}/runs` (GET);
 `/datasets` (GET); `/audit` (GET, `product_id`, `limit`), `/audit.csv` (GET, Phase 5); `/overview` (GET);
 `/explore/datasets` (GET), `/explore/query` (POST, viewer+), `/explore/sql` (POST, admin only) (Phase 6, ADR-0011);
-`/landing-tables` (GET), `/datasets` (POST, publish), `/datasets/{name}/unpublish` (POST) (Phase 6b, ADR-0012).
+`/landing-tables` (GET), `/datasets` (POST, publish), `/datasets/{name}/unpublish` (POST) (Phase 6b, ADR-0012);
+`/connectors/{id}/change-hook` (POST), `/connectors/{id}/change-hook/revoke` (POST), `/google/service-account` (GET) (Phase 6c, ADR-0013).
 All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 6. API key design (ADR-0004)

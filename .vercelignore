@@ -1,0 +1,11 @@
+# Never upload secrets or local state to Vercel. Secrets live in Vercel env vars.
+.env
+.env.*
+!.env.example
+.neon
+.vercel
+node_modules
+**/node_modules
+**/dist
+coverage
+.git

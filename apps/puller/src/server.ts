@@ -53,4 +53,10 @@ app.post('/internal/drain', async (request, reply) => {
 });
 app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: { code: 'not_found', message: 'Not found.' } }));
 
-await app.listen(onVercel ? { port: env.PULLER_PORT } : { host: '127.0.0.1', port: env.PULLER_PORT });
+if (onVercel) {
+  // Do NOT await: Vercel's runtime captures the server from listen() and the
+  // promise never settles there, so awaiting it blocks module start-up forever.
+  app.listen({ port: Number(process.env['PORT']) || env.PULLER_PORT }).catch((err: unknown) => app.log.error({ err }, 'listen failed'));
+} else {
+  await app.listen({ host: '127.0.0.1', port: env.PULLER_PORT });
+}

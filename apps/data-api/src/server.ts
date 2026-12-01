@@ -29,4 +29,10 @@ const shutdown = async () => {
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
 
-await app.listen(onVercel ? { port: config.port } : { host: '127.0.0.1', port: config.port });
+if (onVercel) {
+  // Do NOT await: Vercel's runtime captures the server from listen() and the
+  // promise never settles there, so awaiting it blocks module start-up forever.
+  app.listen({ port: Number(process.env['PORT']) || config.port }).catch((err: unknown) => app.log.error({ err }, 'listen failed'));
+} else {
+  await app.listen({ host: '127.0.0.1', port: config.port });
+}

@@ -16,6 +16,13 @@ One Vercel project, four services, one domain (vercel.json, Vercel Services, Bet
 
 Checked locally with `vercel build` (CLI 65.16.0): all four services build; routes are `/v1/*` to `data`, `/api/*` to `api`, everything else to `web`; `puller` gets no route. The built `api` bundle serves `/api/health` (200), refuses everything else without a session (401), and refuses to start without an https OIDC issuer.
 
+## Live deployment
+- Production: https://dmz-itg.vercel.app (Vercel project `dmz-itg`, team `sutansayyids-projects`). Deployed with `vercel deploy --prod` from the repo root; `.vercelignore` keeps `.env*`, `.neon` and `node_modules` out of the upload.
+- Env vars are pushed with `VERCEL_PROJECT=dmz-itg VERCEL_TEAM_ID=... npx tsx scripts/vercel-env.ts` from `.env` (Neon URLs, DB passwords) and `.env.cloud` (cloud-only secrets, OIDC client). Values are never printed.
+- Verified live (2026-12-01): health endpoints, 401 without key/session, login redirect to Neon Auth with PKCE and `resource`, our sign-in page, Google hand-off, data API with a key (200/403), Run now through the binding to the puller (500 rows into Neon landing), revoke then 401.
+- Two Vercel runtime lessons: listen on `PORT` and never `await app.listen()` on Vercel (the runtime captures the server and that promise never settles); the UI's CSP must allow the Neon Auth origin in `connect-src`.
+- Deployment Protection is NOT on for production: it would also block products calling `/v1` with their keys. Admin access is protected by login; data by keys.
+
 ## Turn on before using it with anything real
 1. **Deployment Protection** on the project (Settings, Deployment Protection), so only your Vercel team can open it (ADR-0007). It applies to all services at once.
 2. **A login provider on the internet.** admin-api refuses to start unless `OIDC_ISSUER_URL` is an https issuer, so without one the UI shows "The admin service is not responding". Neon Auth is enabled on the Neon project (ADR-0010).

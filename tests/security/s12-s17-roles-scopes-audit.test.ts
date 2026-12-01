@@ -53,9 +53,14 @@ describe('S12 viewer cannot write; S17 actions are audited; scopes are allowlist
   it('S17: product create/update, key create/rotate/revoke and scope changes are audited with the actor', async () => {
     // Make this product's events straddle a power of ten (e.g. ids 99998 -> 100003), so
     // newest-first ordering is checked numerically, not as text ("99999" > "100000" as text).
+    // The next power of ten comes from the digit count (exact), not from log() (floating point,
+    // which rounds 1e17+n down to 1e17 and moved the sequence backwards). It never goes past
+    // 10^18 - 3, well inside bigint; a test DB that is already that high skips the jump.
     await h.owner.query(
-      `SELECT setval(pg_get_serial_sequence('audit_events', 'id'),
-                     power(10, ceil(log(greatest((SELECT last_value FROM audit_events_id_seq), 10) + 3)))::bigint - 3)`,
+      `SELECT CASE WHEN length((s.v + 3)::text) <= 18
+                   THEN setval(pg_get_serial_sequence('audit_events', 'id'), (10::numeric ^ length((s.v + 3)::text))::bigint - 3)
+                   ELSE s.v END
+         FROM (SELECT last_value AS v FROM audit_events_id_seq) s`,
     );
     const p = await createProduct(h, admin);
     await call(h, admin, 'PATCH', `/api/products/${p.id}`, { rate_limit_per_min: 120, description: 'Nightly sync' });

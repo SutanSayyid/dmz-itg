@@ -19,6 +19,7 @@
     "db:migrate": "tsx scripts/db-migrate.ts",
     "db:seed": "tsx scripts/db-seed.ts",
     "db:app-users": "tsx scripts/db-app-users.ts",
+    "neon:setup": "NODE_USE_ENV_PROXY=1 tsx scripts/neon-http-setup.ts",
     "build": "npm run typecheck && npm run build -w @igw/admin-web",
     "build:preview": "VITE_DEMO=1 npm run build -w @igw/admin-web",
     "test": "vitest run",

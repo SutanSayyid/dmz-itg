@@ -43,6 +43,7 @@ const entries: [string | null, string][] = [
   [null, '# App secrets'],
   ['API_KEY_PEPPER', b64(32)],
   ['CONNECTOR_ENCRYPTION_KEY', b64(32)],
+  ['PULLER_TRIGGER_SECRET', pw()],
   [null, ''],
   [null, '# OIDC (local Keycloak; the client secret is a fake committed in infra/keycloak)'],
   ['OIDC_ISSUER_URL', 'http://localhost:8080/realms/igw'],

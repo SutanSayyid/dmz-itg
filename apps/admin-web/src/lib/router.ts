@@ -8,6 +8,8 @@ export type Route =
   | { name: 'audit' }
   | { name: 'no-access' }
   | { name: 'signed-out' }
+  | { name: 'auth-sign-in' }
+  | { name: 'auth-consent' }
   | { name: 'not-found' };
 
 export function parseRoute(path: string): Route {
@@ -26,6 +28,8 @@ export function parseRoute(path: string): Route {
       return { name: 'no-access' };
     case 'signed-out':
       return { name: 'signed-out' };
+    case 'auth':
+      return id === 'sign-in' ? { name: 'auth-sign-in' } : id === 'consent' ? { name: 'auth-consent' } : { name: 'not-found' };
     default:
       return { name: 'not-found' };
   }

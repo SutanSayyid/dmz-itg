@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppShell, Centered } from '@/components/shell';
 import { Button } from '@/components/ui/button';
 import { type GatewayApi, type Me, type Role, goToLogin } from '@/lib/api';
@@ -12,6 +12,9 @@ import { OverviewPage } from '@/pages/overview';
 import { ProductPage } from '@/pages/product';
 import { ProductsPage } from '@/pages/products';
 
+const NeonSignInPage = lazy(() => import('@/pages/neon-auth').then((m) => ({ default: m.NeonSignInPage })));
+const NeonConsentPage = lazy(() => import('@/pages/neon-auth').then((m) => ({ default: m.NeonConsentPage })));
+
 type DemoControls = { setRole(r: Role): void; role: Role };
 
 export function App({ api }: { api: GatewayApi }) {
@@ -20,7 +23,7 @@ export function App({ api }: { api: GatewayApi }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [roleTick, setRoleTick] = useState(0);
-  const isPublic = route.name === 'no-access' || route.name === 'signed-out';
+  const isPublic = route.name === 'no-access' || route.name === 'signed-out' || route.name === 'auth-sign-in' || route.name === 'auth-consent';
 
   useEffect(() => {
     if (isPublic) return;
@@ -32,6 +35,11 @@ export function App({ api }: { api: GatewayApi }) {
 
   const ctx = useMemo(() => (me ? { api, me, isAdmin: me.roles.includes('admin'), navigate } : null), [api, me, navigate]);
 
+  if (route.name === 'auth-sign-in' || route.name === 'auth-consent') {
+    return (
+      <Suspense fallback={<Centered title="Loading" />}>{route.name === 'auth-sign-in' ? <NeonSignInPage /> : <NeonConsentPage />}</Suspense>
+    );
+  }
   if (route.name === 'no-access') {
     return (
       <Centered title="No access">

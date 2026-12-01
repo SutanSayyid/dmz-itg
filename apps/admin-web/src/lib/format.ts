@@ -52,6 +52,21 @@ export function describeAction(action: string, details: Record<string, unknown>)
         .filter(Boolean)
         .join(' and ');
     }
+    case 'connector.create':
+      return 'set up the data pull';
+    case 'connector.update':
+      return details['password_changed'] ? 'changed the data pull and its password' : 'changed the data pull';
+    case 'connector.run_requested':
+      return 'started a data pull (Run now)';
+    case 'connector.run':
+      return details['status'] === 'succeeded'
+        ? `pulled ${Number(details['rows'] ?? 0).toLocaleString('en-US')} rows into landing`
+        : `data pull failed: ${str(details['error'], 'see run history')}`;
+    case 'api.request': {
+      const status = Number(details['status']);
+      const ds = str(details['endpoint'], '').includes(':name') ? 'a dataset' : 'the dataset list';
+      return status === 200 ? `read ${ds} (${Number(details['rows'] ?? 0)} rows)` : `was refused reading ${ds} (${status})`;
+    }
     case 'auth.login':
       return 'signed in';
     case 'auth.logout':

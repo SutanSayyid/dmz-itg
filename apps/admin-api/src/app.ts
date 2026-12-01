@@ -267,7 +267,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   registerGatewayRoutes(app, { pool, pepper: config.pepper });
-  registerConnectorRoutes(app, { pool, encryptionKey: config.encryptionKey });
+  registerConnectorRoutes(app, { pool, encryptionKey: config.encryptionKey, puller: config.puller });
 
   deps.extraRoutes?.(app);
   return app;

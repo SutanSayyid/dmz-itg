@@ -20,6 +20,8 @@ export interface AdminConfig {
   roles: { source: 'groups' } | { source: 'emails'; admins: Set<string>; viewers: Set<string> };
   /** AES-256-GCM key for connector passwords (DESIGN 8). */
   encryptionKey: Buffer;
+  /** Cloud only: internal puller service (Vercel binding) and its trigger secret. */
+  puller?: { url: string; secret: string };
   sessionIdleSeconds: number;
   sessionMaxSeconds: number;
   trustProxy: boolean;
@@ -48,6 +50,8 @@ const schema = z.object({
   ROLE_SOURCE: z.enum(['groups', 'emails']).default('groups'),
   ROLE_ADMIN_EMAILS: z.string().default(''),
   ROLE_VIEWER_EMAILS: z.string().default(''),
+  PULLER_URL: z.url().optional(),
+  PULLER_TRIGGER_SECRET: z.string().min(32).optional(),
 });
 
 const emailList = (s: string) => new Set(s.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
@@ -92,6 +96,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     groups: { admin: e.ADMIN_GROUP, viewer: e.VIEWER_GROUP },
     roles: e.ROLE_SOURCE === 'emails' ? { source: 'emails', admins, viewers } : { source: 'groups' },
     encryptionKey: parseEncryptionKey(e.CONNECTOR_ENCRYPTION_KEY),
+    ...(e.PULLER_URL && e.PULLER_TRIGGER_SECRET ? { puller: { url: e.PULLER_URL, secret: e.PULLER_TRIGGER_SECRET } } : {}),
     sessionIdleSeconds: e.SESSION_IDLE_MINUTES * 60,
     sessionMaxSeconds: e.SESSION_MAX_HOURS * 3600,
     trustProxy: e.TRUST_PROXY === 'true',

@@ -36,3 +36,4 @@ export {
   type DatasetQuery,
 } from './datasets';
 export { decryptSecret, encryptSecret, parseEncryptionKey } from './secrets';
+export { splitSql } from './db/split';

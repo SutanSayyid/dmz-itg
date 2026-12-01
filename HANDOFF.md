@@ -1,33 +1,26 @@
 # Handoff   2026-12-01   by builder (+ Claude)
 
 ## Goal of this session
-Phase 2 (products, API keys, scopes), the admin UI redesign, and configuring Vercel as one project with services.
+Finish the MVP end to end: Phase 3 (data API), Phase 4 (puller), cloud login (Neon Auth) and the cloud database, ready for Vercel.
 
 ## Done
-- Phase 0, Neon wiring, Phase 1: see git history (`git log`). Unchanged this session.
-- Phase 2 backend (apps/admin-api/src/routes/gateway.ts, packages/core/src/keys.ts):
-  - Products: list, read, register, edit (owner, description, rate limit, disable). Name unique; environment fixed.
-  - API keys exactly per ADR-0004: `igw_<env>_<keyId>_<secret>`, uniform base62, stored as HMAC-SHA256(pepper). Full key returned once, by create or rotate only.
-  - At most 2 live keys per product, enforced under a row lock (two simultaneous creates cannot both pass).
-  - Rotate: old key becomes "rotating" until min(own expiry, now + grace 1 h to 7 d); new key shown once.
-  - Revoke: needs the typed prefix and a reason.
-  - Scopes from the dataset allowlist only (migration 0003 seeds sales_summary and regional_targets; a DB trigger refuses any other scope even from the owner).
-  - Every write is admin-only, in a transaction with its audit event. Reads: datasets, audit (per product), overview.
-  - `verifyApiKey()` in core, ready for the data API (Phase 3): one null for every failure, constant-time compare, no cache.
-- Tests: 90+ passing. New: S1, S2 (behaviour), S3-S6 (via verifyApiKey), S12 (real routes), S17 (now also checks numeric ordering across an id digit boundary), scope allowlist, input validation. Mutation-checked: removing the key cap, revocation in verify, or admin-only writes each fails the matching test.
-- UI redesign (apps/admin-web, ADR-0009): Tailwind 4 + shadcn-style components on Radix, GLOBAL-DESIGN tokens in light and dark, Inter + IBM Plex Mono, glass surfaces without resting shadows. Sidebar layout like the reference. Screens: Overview (stat tiles, expiring keys, recent activity), Products (search, frozen header, 10/20/50 paging), Product (environment spine, key-lifetime chart, Keys / Datasets / Activity tabs), Datasets, Audit log (filters). Dialogs: register, generate, show-once key tag (cannot close until "I have stored this key safely"), rotate, typed-prefix revoke, edit. Viewers see no action buttons.
-- Design preview for Vercel: `npm run build:preview` builds the same UI with in-browser sample data and no backend. vercel.json deploys only that, with strict security headers and noindex. The real build was checked to contain no preview code.
-- Vercel Services (vercel.json, docs/VERCEL.md): one project, `web` (UI, `/`) and `api` (admin-api, `/api/*`), no bindings (nothing calls another service server-side). Verified locally with `vercel build`: both build, routes correct, the built `api` bundle answers /api/health 200 and 401 without a session, and refuses to start without an https OIDC issuer (fails closed). Fixed two problems that would have broken the real deploy: installs must run from the repo root, and admin-api/core need their own tsconfig for Vercel's type check.
-- Browser end-to-end on the real app (Keycloak + local Postgres): admin registers a product, grants a dataset, generates a key (Done locked until ticked; key gone after Done and after reload), revokes it; activity lists all four events; viewer sees no action buttons and a forged POST gets 403.
+- Phases 0-2, the UI redesign and Vercel services config: see git history.
+- Phase 3 data API (apps/data-api, `/v1`): Bearer keys with one uniform 401, scopes (403), datasets from a code allowlist with fixed SQL, keyset pagination, page_size 1-500, allowlisted columns only, Postgres rate limit per key with Retry-After, audit of every call, own DB login. Tests S3/S4 (HTTP), S7-S9, S15-S16, S19-S20, S22, S26.
+- Phase 4 puller: connector form (password write-only, AES-256-GCM bound to the connector), Run now and schedules, worker that copies only contracted tables read-only into landing `<product>__<table>`; refuses superuser/owner/writable users and unknown column types. Tests S21, S25 and more. UI "Data pull" tab.
+- Local end to end (real browser, Keycloak, all apps): admin signs in, registers a product, grants a dataset, generates a key; data API returns rows (200), refuses an ungranted dataset (403) and no key (401); Run now pulls 500 rows into landing; revoking the key makes the next data API call 401; activity lists every step.
+- Neon Auth enabled on the Neon project; verified it is a standard OIDC provider (PKCE S256, EdDSA ID tokens, email_verified). admin-api supports it by configuration plus email role lists (ADR-0010); sign-in page (GitHub/Google only) at /auth/sign-in.
+- Neon databases set up from this sandbox over HTTPS (`npm run neon:setup`): all migrations, app logins, read-only product login, 500 synthetic orders. Audit append-only trigger verified on Neon.
+- vercel.json: `web` /, `api` /api/*, `data` /v1/*, internal `puller` (binding from `api` for Run now). Verified with a local `vercel build`.
+- 124 tests passing.
 
 ## Not done / in progress
-- **Cloud login (Neon Auth) not wired.** Findings: Neon Auth can be an OIDC/OAuth 2.1 server (beta), but we host the sign-in and consent pages, it issues no custom claims (no `groups`), and Organization roles are only owner/admin/member. So admin/viewer would come from a role list in our DB, and sign-in must use Microsoft/Google (no password login we build, ORG_STANDARDS). Needs your go-ahead as a design change (new ADR).
-- **Vercel env vars and Deployment Protection** are for you to set (docs/VERCEL.md). Until a login provider exists, the deployed UI shows "The admin service is not responding"; set `VITE_DEMO=1` to show the design preview instead.
-- Not run against Neon from here (no TCP to Postgres in the sandbox). On your laptop: migrations 0002 and 0003, then `db:app-users`, then tests.
-- .env.example still blocked by the `Read(./.env.*)` deny rule (missing names listed in the previous handoff in git history, plus nothing new this session).
-- Phase 3 (data API) not started.
+- **Not deployed to Vercel yet.** Needs a Vercel token (network secret for api.vercel.com) so env vars can be set without anyone seeing secrets, then: Neon Auth OAuth client for the Vercel domain, trusted domain, deploy, and a first GitHub/Google sign-in by a listed admin.
+- No product "push" API: out of MVP scope (PRD 7) and ruled out by ADR-0005.
+- Phase 5 (overview counts, CSV export, CI, review pack) not started.
+- .env.example still blocked by the repo's deny rule.
 
 ## Decisions made (and why)
+- New dependencies this session: @neon/auth 0.8.2 (Neon's client for the sign-in page; maintained by Neon, released 2026-10-30), fastify 5.12.8 and @vercel/functions 3.11.3 for data-api/puller (already used by admin-api).
 - Vercel: services named `web` and `api` (your choice), `/api` public and `/` the UI, no bindings, real app by default (your choice: it must work for the showcase). New dependency `@vercel/functions` 3.11.3 (attachDatabasePool, recommended by Neon for pg on Fluid compute; released 2026-11-13, maintained by Vercel).
 - ADR-0009: UI stack and design preview. Inline styles allowed in the UI's CSP (Radix scroll lock injects a style element); scripts stay 'self' only.
 - Fonts: Inter for all UI text (reference picture and video), IBM Plex Mono for keys, codes, dates and numbers (GLOBAL-DESIGN numeric rule). GLOBAL-DESIGN's IBM Plex Sans body font was replaced by Inter on the builder's instruction.

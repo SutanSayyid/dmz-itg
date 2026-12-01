@@ -50,9 +50,11 @@ services:
       retries: 30
 
   keycloak:
-    # Stand-in for the company IdP (ADR-0003). Dev mode, in-memory DB: realm is
-    # re-imported from infra/keycloak on every start, so changes in the
-    # Keycloak console are lost on restart. Edit the JSON instead.
+    # Stand-in for the company IdP (ADR-0003). Dev mode with a throwaway database
+    # inside the container. The realm in infra/keycloak is imported only when the
+    # container is first created; after editing the JSON, recreate it:
+    #   docker compose --env-file .env -f infra/docker-compose.yml up -d --force-recreate keycloak
+    # Edit the JSON rather than the Keycloak console (console changes are lost on recreate).
     # Keycloak publishes the same image to quay.io and Docker Hub; Docker Hub is
     # used here because some corporate proxies block quay.io.
     image: keycloak/keycloak:26.4

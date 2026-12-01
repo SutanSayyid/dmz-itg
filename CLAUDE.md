@@ -21,14 +21,14 @@ MVP, local only. Business owner: <name>. Builder: <name>. Backup builder: <name>
 
 ## How to run
 - Needs: Node.js 22 LTS (see .nvmrc), Docker, Git.
-- First time: `npm install` then `npm run setup:env` (creates .env with random secrets; never overwrites)
-- Start infrastructure: `npm run infra:up` (3 Postgres + Keycloak, ports bound to 127.0.0.1). Stop: `npm run infra:down`
-- Database: `npm run db:migrate -- all`, `npm run db:migrate -- test`, `npm run db:seed`
+- First time: `npm install` then `npm run setup:env` (creates .env with random secrets; never overwrites). Existing .env missing new variables: `npm run setup:env -- --add-missing`
+- Start infrastructure: `npm run infra:up` (3 Postgres + Keycloak, ports bound to 127.0.0.1). Stop: `npm run infra:down`. After editing infra/keycloak/igw-realm.json, recreate the keycloak container (see the compose file).
+- Database: `npm run db:migrate -- all`, `npm run db:migrate -- test`, `npm run db:seed`, then `npm run db:app-users` (creates the igw_admin_app login admin-api connects as)
 - Databases: Neon by default when `DATABASE_URL`/`DATABASE_URL_UNPOOLED` are in .env (from `neon env pull`); force Docker with `IGW_DB_SOURCE=local`. Resolution lives in packages/core/src/db/config.ts: always use `databaseUrl()` + `pgConfig()`, never raw env URLs. Direct URL for migrations/tests, pooled for app traffic. See docs/NEON_SETUP.md and docs/adr/0007.
-- Tests: `npm test` (test DB name must end in `_test`). Security tests only: `npm run test:security`
-- Build: `npm run build` (type-checks everything; apps add bundling from Phase 1). Lint and type check: `npm run lint && npm run typecheck`
-- Apps (`npm run dev`): not yet, built from Phase 1.
-- Admin UI: http://localhost:5173   Admin API: http://localhost:8001   Data API: http://localhost:8000   Keycloak: http://localhost:8080 (realm `igw`; test users admin1/viewer1/nobody1, passwords `<user>-test-pw`)
+- Tests: `npm test` (needs Keycloak running; test DB name must end in `_test`). Security tests only: `npm run test:security`
+- Build: `npm run build` (type-checks node + web code, then bundles admin-web). Lint and type check: `npm run lint && npm run typecheck`
+- Apps: `npm run dev` starts admin-api and admin-web together.
+- Admin UI: http://localhost:5173 (admin-api is reached through it at /api, ADR-0008; it listens on 127.0.0.1:8001)   Data API: http://localhost:8000 (Phase 3)   Keycloak: http://localhost:8080 (realm `igw`; test users admin1/viewer1/nobody1, passwords `<user>-test-pw`)
 - Migrations: plain SQL in db/migrations/<db>/NNNN_name.sql, forward-only, never edit an applied file (the runner refuses).
 
 ## Folder map (target)

@@ -54,6 +54,8 @@ Key flows:
 | connectors | Pull sources | id, product_id, host, port, database, username, password_encrypted (bytea), tables (json), schedule_minutes, enabled | High |
 | connector_runs | Puller history | id, connector_id, started_at, finished_at, status, rows_copied, error_message (sanitised) | Low |
 | audit_events | Append-only audit log | id, at, actor_type (admin/key/system), actor_id, action, target_type, target_id, ip, details (json, no secrets) | Medium |
+| admin_sessions | Server-side admin sessions (ADR-0007) | id_hash (SHA-256 of cookie value), user_sub, username, email, roles, csrf_token, created_at, last_seen_at, expires_at, ip | High |
+| oidc_login_states | In-flight logins, single use, 10 min | id_hash, state, nonce, code_verifier, return_to, expires_at | Medium |
 
 Landing DB: one table per contracted product table, named `<product>__<table>`, plus `_loaded_at` and `_run_id` columns.
 Curated (MVP): a seeded synthetic view `curated.sales_summary` in the gateway DB standing in for the on-prem curated zone.
@@ -69,8 +71,8 @@ Curated (MVP): a seeded synthetic view `curated.sales_summary` in the gateway DB
 
 Errors are uniform JSON `{error: {code, message, request_id}}`; no stack traces. 401 for any key problem (missing, malformed, unknown, expired, revoked: same message, so an attacker cannot tell which). 403 for missing scope. 429 with Retry-After.
 
-### admin-api (port 8001, internal only)
-`/auth/login`, `/auth/callback`, `/auth/logout`, `/me`;
+### admin-api (port 8001, internal only; served on the admin UI's origin under `/api`, ADR-0008)
+All paths below are prefixed with `/api`. `/health`; `/auth/login`, `/auth/callback`, `/auth/logout` (POST), `/auth/sso-logout`, `/me`;
 `/products` (GET, POST), `/products/{id}` (GET, PATCH);
 `/products/{id}/keys` (GET, POST), `/keys/{id}/rotate` (POST), `/keys/{id}/revoke` (POST);
 `/products/{id}/scopes` (GET, PUT);
@@ -106,7 +108,7 @@ All state-changing calls require role `admin` and a valid CSRF token.
 - **Network (prod, owned by IT):** data-api behind WAF/reverse proxy in DMZ with TLS 1.2+; admin apps and gateway DB on internal network only; puller on-prem with outbound-only rules to approved product DB hosts.
 - **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, products (for rate limit and disabled check), curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at; no access to connectors or reading audit_events), `igw_puller` (SELECT connectors, products; INSERT/UPDATE connector_runs; INSERT audit_events; write landing DB). The three are NOLOGIN group roles created by migration; each environment creates its own LOGIN user per app as a member of exactly one of them, so no password is in the repo. No app uses a superuser.
 - **Audit integrity:** trigger raising an error on UPDATE/DELETE of audit_events; no role except the DB owner may alter it; prod: ship audit to IT's log platform.
-- **HTTP:** helmet security headers (CSP `default-src 'self'`, frame-ancestors none, HSTS in prod), CORS on admin-api restricted to ADMIN_ALLOWED_ORIGIN, no CORS on data-api (server-to-server), 1 MB body limit, 10 s timeout.
+- **HTTP:** helmet security headers (CSP `default-src 'self'`, frame-ancestors none, HSTS in prod), no CORS anywhere: admin-api is same-origin with admin-web (ADR-0008) and state-changing calls require Origin = ADMIN_ALLOWED_ORIGIN plus a CSRF token; data-api is server-to-server, 1 MB body limit, 10 s timeout.
 - **Secrets:** .env locally, secret store in prod; pepper and encryption key rotated yearly or on suspicion (procedure in RUNBOOK).
 - **Connector credentials:** AES-256-GCM with CONNECTOR_ENCRYPTION_KEY; never returned by any API (UI shows "Password set").
 - **Rate limiting:** in-memory token bucket per key in MVP (single instance). Prod with more than one instance needs a shared store (Redis or Postgres): ADR required.

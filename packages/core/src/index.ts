@@ -5,7 +5,10 @@ export {
   databaseUrl,
   dbSource,
   pgConfig,
+  withCredentials,
   type ConnectionKind,
   type DatabaseName,
   type DbSource,
 } from './db/config';
+export { ensureAppLoginRole, GROUP_ROLES, type GroupRole } from './db/roles';
+export { writeAudit, type AuditEvent } from './audit';

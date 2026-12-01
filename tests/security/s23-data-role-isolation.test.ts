@@ -68,6 +68,15 @@ describe('S23 igw_data role cannot modify admin data', () => {
     await expectRejected(client, 'SELECT * FROM connectors', [], denied);
   });
 
+  it('cannot read or forge admin sessions or login states', async () => {
+    await expectRejected(client, 'SELECT * FROM admin_sessions', [], denied);
+    await expectRejected(client, 'SELECT * FROM oidc_login_states', [], denied);
+    await expectRejected(client,
+      `INSERT INTO admin_sessions (id_hash, user_sub, username, roles, csrf_token, expires_at)
+       VALUES (decode(repeat('00', 32), 'hex'), 'x', 'x', ARRAY['admin'], repeat('x', 43), now() + interval '1 hour')`,
+      [], denied);
+  });
+
   it('cannot read the audit log', async () => {
     await expectRejected(client, 'SELECT * FROM audit_events', [], denied);
   });

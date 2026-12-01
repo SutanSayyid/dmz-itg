@@ -51,6 +51,17 @@ export function databaseUrl(name: DatabaseName, kind: ConnectionKind = 'direct',
   return withDatabase(base, name);
 }
 
+/**
+ * Same database, different login: apps connect as their own least-privilege
+ * LOGIN role (e.g. igw_admin_app), never as the owner in the base URL.
+ */
+export function withCredentials(url: string, user: string, password: string): string {
+  const u = new URL(url);
+  u.username = encodeURIComponent(user);
+  u.password = encodeURIComponent(password);
+  return u.toString();
+}
+
 function withDatabase(base: string, name: string): string {
   let u: URL;
   try {

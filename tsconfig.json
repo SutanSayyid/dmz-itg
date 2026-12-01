@@ -25,6 +25,7 @@
     "apps/*/src/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "neon.ts"
   ]
 }

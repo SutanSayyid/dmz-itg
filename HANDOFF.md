@@ -22,6 +22,7 @@ Phase 0 of docs/BUILD_PLAN.md (skeleton and local infrastructure), made ready fo
 ## Decisions made (and why)
 - Plain SQL migrations + ~100-line runner instead of a migration library: IT can read exactly what runs; no new dependency.
 - New dependencies: `pg` (Postgres driver, the standard one, actively maintained: last release Sept 2026), `tsx` (run TypeScript scripts), plus typescript, eslint, typescript-eslint, vitest. TypeScript pinned to 6.0.3, not 7.x, because typescript-eslint supports only <6.1.
+- `neon init` (Neon CLI 9.11.0) linked project ancient-haze-86663028 / branch production (`.neon`, gitignored), wrote `neon.ts`, and added `@neon/config` 1.14.11 (types for neon.ts) and `@neon/env` 2.1.14 (typed env loading). Both are published by Neon (repo neondatabase/neon-pkgs) and were updated this week. Pinned to exact versions.
 - igw_data and igw_puller can SELECT products (rate limit and disabled check). DESIGN 8 updated to match. Please confirm.
 - Tests run only against a database whose name ends in `_test` (gateway_test), so they can never touch a real DB.
 - Keycloak image from Docker Hub (`keycloak/keycloak`) instead of quay.io: the build sandbox's proxy blocks quay.io; both are published by Keycloak.

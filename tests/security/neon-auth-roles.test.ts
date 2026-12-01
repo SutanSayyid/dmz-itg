@@ -4,6 +4,7 @@
  * on a list gets a role; groups are ignored in this mode; misconfiguration
  * stops admin-api from starting.
  */
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
@@ -92,5 +93,76 @@ describe('token request client authentication', () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe('email claims from UserInfo (OIDC Core 5.4)', () => {
+  /**
+   * A stand-in issuer whose signed ID token carries no email claims; UserInfo
+   * answers with `userinfo`. Returns what finishLogin made of it.
+   */
+  async function loginWith(userinfo: Record<string, unknown>, idExtra: Record<string, unknown> = {}) {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    let userinfoAuth: string | undefined;
+    const server = createServer((req, res) => {
+      const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const json = (o: unknown) => {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(o));
+      };
+      if (req.url === '/.well-known/openid-configuration') {
+        return json({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`, userinfo_endpoint: `${issuer}/userinfo` });
+      }
+      if (req.url === '/jwks') return json({ keys: [jwk] });
+      if (req.url === '/userinfo') {
+        userinfoAuth = req.headers.authorization;
+        return json(userinfo);
+      }
+      req.resume();
+      req.on('end', () => {
+        const now = Math.floor(Date.now() / 1000);
+        const head = b64({ alg: 'RS256', typ: 'JWT', kid: 'k1' });
+        const body = b64({ iss: issuer, aud: 'client', sub: 'user-1', iat: now, exp: now + 300, nonce: 'n', ...idExtra });
+        const sig = createSign('RSA-SHA256').update(`${head}.${body}`).sign(privateKey).toString('base64url');
+        json({ access_token: 'at-123', token_type: 'Bearer', expires_in: 300, id_token: `${head}.${body}.${sig}` });
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const oidc = createOidc({ issuer: new URL(`http://127.0.0.1:${port}`), clientId: 'client', clientSecret: 'secret' });
+      const cb = new URL('https://gateway.example.test/api/auth/callback?code=abc&state=st');
+      const claims = await oidc.finishLogin(cb, { state: 'st', nonce: 'n', codeVerifier: 'v'.repeat(43) });
+      return { claims, userinfoAuth };
+    } finally {
+      server.close();
+    }
+  }
+
+  it('takes email and email_verified from UserInfo when the ID token has none', async () => {
+    const { claims, userinfoAuth } = await loginWith({ sub: 'user-1', email: 'Rina.Wijaya@example.com', email_verified: true });
+    expect(claims).toMatchObject({ email: 'Rina.Wijaya@example.com', emailVerified: true, diag: { userinfo: 'used' } });
+    expect(userinfoAuth).toBe('Bearer at-123');
+    expect(claims.diag.idTokenClaims).not.toContain('email');
+  });
+
+  it('accepts "true" as a string, but nothing else', async () => {
+    expect((await loginWith({ sub: 'user-1', email: 'a@example.com', email_verified: 'true' })).claims.emailVerified).toBe(true);
+    expect((await loginWith({ sub: 'user-1', email: 'a@example.com', email_verified: 'yes' })).claims.emailVerified).toBe(false);
+    expect((await loginWith({ sub: 'user-1', email: 'a@example.com' })).claims.emailVerified).toBe(false);
+  });
+
+  it('ignores UserInfo for a different subject (cannot borrow another verified email)', async () => {
+    const { claims } = await loginWith({ sub: 'someone-else', email: 'admin@example.com', email_verified: true });
+    expect(claims).toMatchObject({ email: undefined, emailVerified: false });
+    expect(claims.diag.userinfo).toMatch(/^failed/);
+  });
+
+  it('prefers the ID token when it already has the claims (UserInfo not called)', async () => {
+    const { claims, userinfoAuth } = await loginWith({ sub: 'user-1', email: 'other@example.com', email_verified: true }, { email: 'a@example.com', email_verified: false });
+    expect(claims).toMatchObject({ email: 'a@example.com', emailVerified: false, diag: { userinfo: 'not needed' } });
+    expect(userinfoAuth).toBeUndefined();
   });
 });

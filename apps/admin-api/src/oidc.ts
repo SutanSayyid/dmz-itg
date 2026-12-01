@@ -16,7 +16,15 @@ export interface IdClaims {
   emailVerified: boolean;
   /** Raw groups claim. Keycloak omits it entirely for a user in no group. */
   groups: unknown;
+  /**
+   * Where the email facts came from, for the audit of a refused login: claim
+   * NAMES and value TYPES only, never values.
+   */
+  diag: { idTokenClaims: string[]; emailVerifiedType: string; userinfo: 'not needed' | 'used' | `failed: ${string}` };
 }
+
+/** OIDC says boolean; some providers send the string "true". Anything else is not verified. */
+export const isVerified = (v: unknown) => v === true || v === 'true';
 
 export function createOidc(cfg: AdminConfig['oidc']): OidcProvider {
   let discovered: Promise<client.Configuration> | undefined;
@@ -65,9 +73,34 @@ export function createOidc(cfg: AdminConfig['oidc']): OidcProvider {
       }, cfg.resource ? { resource: cfg.resource } : undefined);
       const claims = tokens.claims();
       if (!claims) throw new Error('No ID token claims');
+      let email: unknown = claims['email'];
+      let verified: unknown = claims['email_verified'];
+      let userinfo: IdClaims['diag']['userinfo'] = 'not needed';
+      // OIDC Core 5.4: email claims may come only from the UserInfo endpoint, not the ID token.
+      // fetchUserInfo checks that UserInfo's subject equals the ID token's.
+      if (typeof email !== 'string' || verified === undefined) {
+        try {
+          const info = await client.fetchUserInfo(c, tokens.access_token, claims.sub);
+          if (typeof email !== 'string') email = info.email;
+          if (verified === undefined) verified = info.email_verified;
+          userinfo = 'used';
+        } catch (err) {
+          userinfo = `failed: ${err instanceof Error ? err.name : 'unknown'}`;
+        }
+      }
       const username = typeof claims['preferred_username'] === 'string' ? claims['preferred_username'] : claims.sub;
-      const email = typeof claims['email'] === 'string' ? claims['email'] : undefined;
-      return { sub: claims.sub, username, email, emailVerified: claims['email_verified'] === true, groups: claims['groups'] };
+      return {
+        sub: claims.sub,
+        username,
+        email: typeof email === 'string' ? email : undefined,
+        emailVerified: isVerified(verified),
+        groups: claims['groups'],
+        diag: {
+          idTokenClaims: Object.keys(claims).filter((k) => /^[a-z_]{1,40}$/.test(k)).sort(),
+          emailVerifiedType: typeof verified,
+          userinfo,
+        },
+      };
     },
 
     async endSessionUrl(postLogoutRedirectUri) {

@@ -226,6 +226,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
               : !claims.emailVerified
                 ? 'email not verified by the sign-in provider'
                 : 'email not on ROLE_ADMIN_EMAILS or ROLE_VIEWER_EMAILS',
+          ...(config.roles.source === 'emails' ? { claims: claims.diag } : {}),
         },
       });
       return reply.redirect('/no-access', 302);

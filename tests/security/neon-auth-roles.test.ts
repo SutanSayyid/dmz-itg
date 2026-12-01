@@ -4,8 +4,11 @@
  * on a list gets a role; groups are ignored in this mode; misconfiguration
  * stops admin-api from starting.
  */
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../apps/admin-api/src/config';
+import { createOidc } from '../../apps/admin-api/src/oidc';
 import { resolveRoles } from '../../apps/admin-api/src/session';
 
 const base = {
@@ -51,5 +54,43 @@ describe('email-based roles (Neon Auth)', () => {
   it('sends the OIDC resource only when configured', () => {
     expect(loadConfig({ ...base, OIDC_RESOURCE: 'https://gateway.example.test/api' }).oidc.resource).toBe('https://gateway.example.test/api');
     expect(loadConfig(base).oidc.resource).toBeUndefined();
+  });
+});
+
+describe('token request client authentication', () => {
+  // Neon Auth only accepts client_secret_basic ("client registered for client_secret_basic cannot
+  // use client_secret_post"). A stand-in issuer records how our code exchange authenticates.
+  it('sends the client secret in the Authorization header, never in the form body', async () => {
+    let seen: { authorization?: string | undefined; body: string } | undefined;
+    const server = createServer((req, res) => {
+      const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      if (req.url === '/.well-known/openid-configuration') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks` }));
+        return;
+      }
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        seen = { authorization: req.headers.authorization, body };
+        res.statusCode = 400;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ error: 'invalid_grant', error_description: 'test stops here' }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const oidc = createOidc({ issuer: new URL(`http://127.0.0.1:${port}`), clientId: 'client id', clientSecret: 's3cret:+/' });
+      const cb = new URL('https://gateway.example.test/api/auth/callback?code=abc&state=st');
+      await expect(oidc.finishLogin(cb, { state: 'st', nonce: 'n', codeVerifier: 'v'.repeat(43) })).rejects.toMatchObject({ error: 'invalid_grant' });
+      expect(seen?.authorization).toBeDefined();
+      expect(new URLSearchParams(seen!.body).has('client_secret')).toBe(false);
+      // Decoded header carries the id and secret (form-encoded per RFC 6749 2.3.1).
+      const decoded = Buffer.from(seen!.authorization!.replace(/^Basic /, ''), 'base64').toString();
+      expect(decodeURIComponent(decoded.split(':')[1]!.replace(/\+/g, ' '))).toBe('s3cret:+/');
+    } finally {
+      server.close();
+    }
   });
 });

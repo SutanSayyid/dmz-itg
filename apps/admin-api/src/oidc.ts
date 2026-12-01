@@ -22,7 +22,9 @@ export function createOidc(cfg: AdminConfig['oidc']): OidcProvider {
   let discovered: Promise<client.Configuration> | undefined;
   const config = () => {
     discovered ??= client
-      .discovery(cfg.issuer, cfg.clientId, cfg.clientSecret, undefined, {
+      // client_secret_basic (secret in the Authorization header): the OIDC default, and the only
+      // method Neon Auth accepts for its clients. openid-client would otherwise send client_secret_post.
+      .discovery(cfg.issuer, cfg.clientId, cfg.clientSecret, client.ClientSecretBasic(cfg.clientSecret), {
         // Plain http is only ever allowed for a localhost issuer (checked in loadConfig).
         execute: cfg.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [],
         timeout: 10,

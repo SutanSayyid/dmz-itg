@@ -203,8 +203,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         codeVerifier: pending.code_verifier,
       });
     } catch (err) {
-      request.log.warn({ reason: err instanceof Error ? err.name : 'unknown' }, 'OIDC callback rejected');
-      await writeAudit(pool, { actorType: 'system', actorId: 'oidc', action: 'auth.login_failed', ip: request.ip });
+      // The OAuth error code (e.g. invalid_client, invalid_grant) says which check failed; it holds no secrets.
+      const code = err instanceof Error && 'error' in err && typeof err.error === 'string' ? err.error.slice(0, 40) : undefined;
+      request.log.warn({ reason: err instanceof Error ? err.name : 'unknown', code }, 'OIDC callback rejected');
+      await writeAudit(pool, { actorType: 'system', actorId: 'oidc', action: 'auth.login_failed', ip: request.ip, details: code ? { code } : {} });
       return failed();
     }
 

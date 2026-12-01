@@ -4,17 +4,20 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import pg from 'pg';
-import { describeDbUrl } from '@igw/core';
+import { databaseUrl, dbSource, describeDbUrl, pgConfig } from '@igw/core';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-const url = process.env['PRODUCT_A_DB_URL'];
-if (!url) {
-  console.error('PRODUCT_A_DB_URL is not set.');
+let url: string;
+try {
+  url = databaseUrl('product_a', 'direct');
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 }
 
-const client = new pg.Client({ connectionString: url });
+console.log(`Database source: ${dbSource()}`);
+const client = new pg.Client(pgConfig(url));
 try {
   await client.connect();
   await client.query(readFileSync('db/seed/product_a.sql', 'utf8'));

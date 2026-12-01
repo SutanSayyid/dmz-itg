@@ -1,20 +1,24 @@
 import path from 'node:path';
 import pg from 'pg';
 import { expect } from 'vitest';
-import { databaseName, migrate } from '@igw/core';
+import { databaseName, databaseUrl, migrate, pgConfig } from '@igw/core';
 
 export const GATEWAY_MIGRATIONS = path.resolve('db/migrations/gateway');
 
 /**
- * URL of the throwaway test database. Guarded so tests can never run against
- * a real database by accident: the database name must end in "_test".
+ * URL of the throwaway test database (direct connection: tests use SET ROLE
+ * and savepoints). Guarded so tests can never run against a real database by
+ * accident: the database name must end in "_test".
  */
 export function testDbUrl(): string {
-  const url = process.env['TEST_GATEWAY_DB_URL'];
-  if (!url) {
+  let url: string;
+  try {
+    url = databaseUrl('gateway_test', 'direct');
+  } catch (err) {
     throw new Error(
-      'TEST_GATEWAY_DB_URL is not set. Locally: `npm run setup:env` then `npm run infra:up`. ' +
+      `${err instanceof Error ? err.message : String(err)} Locally: \`npm run setup:env\` then \`npm run infra:up\`. ` +
         'For Neon: see docs/NEON_SETUP.md.',
+      { cause: err },
     );
   }
   const name = databaseName(url);
@@ -26,7 +30,7 @@ export function testDbUrl(): string {
 
 /** Connect to the test DB and bring it to the latest schema. */
 export async function connectMigrated(): Promise<pg.Client> {
-  const client = new pg.Client({ connectionString: testDbUrl() });
+  const client = new pg.Client(pgConfig(testDbUrl()));
   await client.connect();
   await migrate(client, GATEWAY_MIGRATIONS);
   return client;

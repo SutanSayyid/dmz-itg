@@ -1,42 +1,39 @@
-# Using Neon for the test databases
+# Using Neon for the databases
 
-Neon replaces the three Postgres containers. Keycloak still runs in Docker on your laptop (or see ADR-0007 for the cloud option). Synthetic data only: never put real data here.
+Neon project: `dmz-itg` (`ancient-haze-86663028`, region aws-ap-southeast-1, Postgres 18), branch `production`.
+Databases on that branch: `gateway`, `gateway_test`, `landing`, `product_a` (all owned by `neondb_owner`). `neondb` is Neon's default and unused.
+Keycloak still runs in Docker on your laptop. Synthetic data only: never put real data here.
 
-## 1. Create the project (once)
-1. Sign in to Neon with the **company-owned** account (ORG_STANDARDS: company-owned accounts only).
-2. Create a project, for example `igw-test`. Pick the region closest to you and to where Vercel will run the functions. Postgres 17 is fine: the migrations were tested on 16 and 17.
-3. In the project, create four databases, all owned by the project's default owner role:
-   `gateway`, `gateway_test`, `landing`, `product_a`.
+## How the app finds the databases
+`neon deploy` / `neon env pull` write two variables into `.env`:
+- `DATABASE_URL`: pooled (PgBouncer). For app request traffic (Vercel functions, from Phase 1).
+- `DATABASE_URL_UNPOOLED`: direct. For migrations, seeding and tests (they use SET ROLE and savepoints, which the pooler does not keep).
 
-## 2. Put the connection strings in .env
-1. If you have no `.env` yet, run `npm run setup:env` (it creates the other secrets).
-2. In Neon's **Connect** dialog, pick each database and turn **connection pooling OFF** (the direct connection). Migrations need a direct connection.
-3. Replace these four lines in `.env` with the matching Neon strings:
-   ```
-   GATEWAY_DB_URL=postgres://...neon.tech/gateway?sslmode=verify-full
-   TEST_GATEWAY_DB_URL=postgres://...neon.tech/gateway_test?sslmode=verify-full
-   LANDING_DB_URL=postgres://...neon.tech/landing?sslmode=verify-full
-   PRODUCT_A_DB_URL=postgres://...neon.tech/product_a?sslmode=verify-full
-   ```
-   Use `sslmode=verify-full` (Neon shows `require`; the `pg` driver treats them the same and warns about `require`). If connecting fails with an error that mentions `channel_binding`, remove that parameter from the URL. This needs verification on your Neon project.
-4. The test database name **must end in `_test`**. The tests refuse to run otherwise, so they can never write to a real database by mistake.
+`packages/core/src/db/config.ts` derives each of our four databases from these by swapping the database name. When either variable is present, Neon is used by default. To use the Docker databases instead, set `IGW_DB_SOURCE=local`.
 
-## 3. Create the tables and data
+Driver: `pg` (node-postgres), as Neon's guidance recommends for Vercel (with Fluid compute and `attachDatabasePool` from `@vercel/functions`, added when the first app is built). `pgConfig()` pins `sslmode=verify-full` and turns on channel binding, because `pg` ignores the `channel_binding=require` parameter in Neon's URLs.
+
+## First time on a new laptop
 ```bash
-npm run db:migrate -- all
+npm install -g neon@latest
 ```
 ```bash
-npm run db:migrate -- test
+neon login
 ```
 ```bash
-npm run db:seed
+neon env pull
+```
+Then create the tables and run the tests against Neon:
+```bash
+npm run db:migrate -- all && npm run db:migrate -- test && npm run db:seed
 ```
 ```bash
 npm test
 ```
-The first command after Neon has been idle can take a few seconds while the database wakes up. That is normal.
+The first command after Neon has been idle can take a few seconds while the database wakes up.
 
 ## Good to know
-- `GATEWAY_DB_PASSWORD` and the other `*_PASSWORD` lines in `.env` are only for the Docker setup. With Neon they are unused.
-- Database roles (`igw_admin`, `igw_data`, `igw_puller`) belong to the whole Neon branch, not one database. The migrations create them only if missing.
-- Audit entries can never be deleted, by design (S18). To start completely fresh on Neon, delete and recreate the database, or use a new Neon branch.
+- The test database name must end in `_test`. The tests refuse to run otherwise.
+- Roles `igw_admin`, `igw_data`, `igw_puller` belong to the whole branch, not one database. The migrations create them only if missing.
+- Audit entries can never be deleted, by design (S18). To start fresh, use a new Neon branch (`neon checkout <name> --create`) rather than wiping tables.
+- `neon.ts` declares the branch policy: new non-default branches expire after 7 days.

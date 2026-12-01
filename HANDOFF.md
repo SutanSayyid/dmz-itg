@@ -1,68 +1,66 @@
 # Handoff   2026-12-01   by builder (+ Claude)
 
 ## Goal of this session
-Phase 0 of docs/BUILD_PLAN.md (skeleton and local infrastructure), made ready for Neon as the test database and Vercel later.
+Phase 0 (skeleton, local infra, gateway schema), then connect the project to Neon as the database.
 
 ## Done
-- Monorepo: npm workspaces (apps/admin-web, admin-api, data-api, puller as placeholders; packages/core), TypeScript strict, ESLint (type-aware), Vitest.
-- infra/docker-compose.yml: gateway, landing, product_a Postgres 16 and Keycloak 26.4, all bound to 127.0.0.1, passwords from .env.
-- Keycloak realm `igw` (infra/keycloak/igw-realm.json): confidential client `igw-admin-api` with PKCE S256, groups claim mapper, users admin1 (igw-admins), viewer1 (igw-viewers), nobody1 (no group).
-- db/migrations/gateway/0001_init.sql: all DESIGN section 4 tables, append-only audit trigger (UPDATE, DELETE and TRUNCATE), NOLOGIN roles igw_admin / igw_data / igw_puller with least-privilege grants.
-- db/migrations/product_a + db/seed/product_a.sql: synthetic orders (500 rows) and a non-contracted internal_notes table for S25 later.
-- Own migration runner (packages/core/src/db/migrate.ts): plain SQL files, checksum check, refuses edited or missing applied files.
-- scripts: setup-env (random secrets, never overwrites .env, prints nothing secret), db-migrate, db-seed.
-- Tests (29 passing): S18 audit append-only for every role, S23 DB half (igw_data cannot change products/scopes/keys, cannot read connectors or audit), S2 schema half (no column can hold a full key; 90-day max expiry enforced by the DB), migration runner behaviour.
-- docs/NEON_SETUP.md, docs/adr/0007 (Vercel + Neon, Proposed).
+- Phase 0: npm workspaces, TypeScript strict, ESLint, Vitest; docker compose (3x Postgres + Keycloak realm with admin1/viewer1/nobody1); gateway schema with append-only audit log and NOLOGIN roles igw_admin/igw_data/igw_puller; product_a synthetic seed; plain-SQL migration runner with checksum protection.
+- Neon: `neon init` linked project `ancient-haze-86663028` (aws-ap-southeast-1, Postgres 18), branch `production`; `neon deploy` applied neon.ts (Postgres only) and pulled DATABASE_URL / DATABASE_URL_UNPOOLED into .env. Created databases gateway, gateway_test, landing, product_a.
+- Wiring: packages/core/src/db/config.ts. `databaseUrl(name, 'direct'|'pooled')` derives each database from Neon's URLs (or the explicit docker URLs with IGW_DB_SOURCE=local). `pgConfig()` pins sslmode=verify-full and enables channel binding (pg ignores the URL parameter). Migrate, seed and tests use it.
+- `npm run build` added (type-checks everything; there is no app to bundle until Phase 1).
+- Tests: 38 passing (29 DB/security + 9 config unit tests) on Docker Postgres 16 and on Postgres 18 as a non-superuser owner (the Neon setup).
+- Neon verified over HTTPS from the build sandbox: all four databases answer through the new wiring as neondb_owner on Postgres 18.7.
 
 ## Not done / in progress
-- .env.example could not be updated: the repo's `.claude/settings.json` rule `Read(./.env.*)` also covers `.env.example`. It is missing these names: GATEWAY_DB_PASSWORD, LANDING_DB_PASSWORD, PRODUCT_A_DB_PASSWORD, KEYCLOAK_ADMIN_PASSWORD, TEST_GATEWAY_DB_URL. Either add them by hand or narrow the deny rule to `Read(./.env)` and `Read(./.env.local)` and similar.
-- Neon not tested against a real Neon project (no access from the build sandbox). Tested instead on a fresh Postgres 17 as a non-superuser with CREATEROLE/CREATEDB, which mimics Neon's owner role: migrations and all tests passed. Needs verification on real Neon.
-- No CI yet (Phase 5).
+- **Migrations and tests have NOT been run on Neon yet.** The build sandbox cannot open TCP connections to Postgres (its proxy carries HTTPS only), and Neon's HTTPS endpoint cannot run multi-statement migrations. The Neon databases are empty. Run the commands below from your laptop.
+- .env.example still lacks the new names (blocked by the repo's `Read(./.env.*)` deny rule): GATEWAY_DB_PASSWORD, LANDING_DB_PASSWORD, PRODUCT_A_DB_PASSWORD, KEYCLOAK_ADMIN_PASSWORD, TEST_GATEWAY_DB_URL, DATABASE_URL, DATABASE_URL_UNPOOLED, IGW_DB_SOURCE.
+- No CI yet (Phase 5). A GitHub Actions job against a Neon branch would make Neon runs automatic.
 
 ## Decisions made (and why)
-- Plain SQL migrations + ~100-line runner instead of a migration library: IT can read exactly what runs; no new dependency.
-- New dependencies: `pg` (Postgres driver, the standard one, actively maintained: last release Sept 2026), `tsx` (run TypeScript scripts), plus typescript, eslint, typescript-eslint, vitest. TypeScript pinned to 6.0.3, not 7.x, because typescript-eslint supports only <6.1.
-- `neon init` (Neon CLI 9.11.0) linked project ancient-haze-86663028 / branch production (`.neon`, gitignored), wrote `neon.ts`, and added `@neon/config` 1.14.11 (types for neon.ts) and `@neon/env` 2.1.14 (typed env loading). Both are published by Neon (repo neondatabase/neon-pkgs) and were updated this week. Pinned to exact versions.
-- igw_data and igw_puller can SELECT products (rate limit and disabled check). DESIGN 8 updated to match. Please confirm.
-- Tests run only against a database whose name ends in `_test` (gateway_test), so they can never touch a real DB.
-- Keycloak image from Docker Hub (`keycloak/keycloak`) instead of quay.io: the build sandbox's proxy blocks quay.io; both are published by Keycloak.
-- A personal cloud environment `dmz-itg` was created for this repo (setup script: `npm ci`; unproven until a fresh session starts on it).
-- ADR-0007 (Proposed): Vercel + Neon as a cloud test env, with sessions and rate limits in Postgres, two Vercel projects (admin, data).
+- Driver: keep `pg`. Neon's agent skill recommends node-postgres on Vercel (Fluid compute + attachDatabasePool); `@neondatabase/serverless` is for edge runtimes we do not use.
+- Direct URL for migrations/tests, pooled for app traffic; the code never falls back from direct to pooled.
+- Four databases on one Neon branch, derived from one URL, instead of four separately configured URLs: matches what `neon env pull` and the Neon-Vercel integration provide.
+- New dependencies: `@neon/config` 1.14.11 (types for neon.ts) and `@neon/env` 2.1.14, both added by `neon init`, published by Neon (neondatabase/neon-pkgs), updated this week, pinned exactly. `@neon/env` is not used by our code yet; remove it if Phase 1 does not need it. Earlier: pg, tsx, typescript 6.0.3 (typescript-eslint supports <6.1), eslint, typescript-eslint, vitest.
+- igw_data and igw_puller can SELECT products (rate limit, disabled check). DESIGN 8 updated. Please confirm.
+- Cloud IdP: ship early on plain Vercel, choose the IdP later (ADR-0007). Admin app never deployed with login bypassed.
+- Keycloak image from Docker Hub (the sandbox proxy blocks quay.io).
+- Cloud environment `dmz-itg` for this repo: allowed hosts console.neon.tech, oauth2.neon.tech and the Neon endpoint host; a Neon API key is stored there as a network secret; setup script `npm ci` (unproven until a fresh session starts on it).
 
 ## Broken or risky right now
-- Keycloak's token for a user with no groups has NO `groups` claim at all (verified). Phase 1 must treat "missing claim" as no access, not crash or default to anything.
-- api_keys CHECK allows at most 90 days from created_at. Phase 2 rotation must set the old key's expiry to min(current expiry, now + grace), or the DB will reject it.
-- The local `gateway` DB has one demo audit row (actor `phase0-demo`) that cannot be deleted, by design. `npm run infra:down` then `docker volume rm igw_gateway-data` resets it.
+- Neon branch is named `production` and holds our tables once migrated. It is still a test environment: synthetic data only.
+- Keycloak's token for a user with no groups has NO `groups` claim. Phase 1 must treat a missing claim as no access.
+- api_keys CHECK allows at most 90 days from created_at; Phase 2 rotation must set old-key expiry to min(current expiry, now + grace).
+- With Neon URLs in .env, `npm test` targets Neon by default. Use `IGW_DB_SOURCE=local npm test` for the Docker databases.
 
 ## Next steps (in order)
-1. You: run the "Test it yourself" checks for Phase 0 (commands below).
-2. You: create the Neon project per docs/NEON_SETUP.md and run the migrations and tests against it. (Claude could not do it: this session cannot be given a Neon API key, and GitHub push is also blocked until the Claude GitHub App has access to the repo.)
-3. Cloud IdP: decided to ship early on plain Vercel and choose the IdP later (ADR-0007). Data API can go to Vercel first; admin app only behind Vercel Deployment Protection with OIDC still on, never with login bypassed.
-4. Phase 1 prompt from docs/BUILD_PLAN.md (plus: sessions stored in Postgres, per ADR-0007).
+1. You, on your laptop: run the Neon commands below and confirm 38 tests pass.
+2. You: confirm Phase 0 (and the igw_data products grant).
+3. Phase 1 (admin login) from docs/BUILD_PLAN.md, with sessions stored in Postgres and the pooled URL + attachDatabasePool for Vercel.
 
 ## Commands to verify the current state
-```bash
-npm install
-```
-```bash
-npm run setup:env
-```
-```bash
-npm run infra:up
-```
+Against Neon (laptop; needs `neon login` and `neon env pull` once):
 ```bash
 npm run db:migrate -- all && npm run db:migrate -- test && npm run db:seed
 ```
 ```bash
-npm test && npm run lint && npm run typecheck
+npm test
+```
+Against Docker:
+```bash
+npm run infra:up
 ```
 ```bash
-docker compose --env-file .env -f infra/docker-compose.yml exec gateway-db psql -U igw_owner -d gateway -c "UPDATE audit_events SET actor_id = 'x'"
+IGW_DB_SOURCE=local npm run db:migrate -- all && IGW_DB_SOURCE=local npm run db:migrate -- test && IGW_DB_SOURCE=local npm run db:seed
 ```
-The last command must fail with "audit_events is append-only".
+```bash
+IGW_DB_SOURCE=local npm test
+```
+```bash
+npm run lint && npm run build
+```
 
 ## Questions for a human
 - Confirm: is IT's on-prem Postgres only the landing zone for data pulled from cloud DBs?
-- Which company identity provider will production use (Entra ID, Okta, other)? And for the Vercel test env?
-- Are Vercel and Neon on the approved hosting/database list, under company-owned accounts? (ADR-0007)
+- Which identity provider will production use, and which for the Vercel test env?
+- Are Vercel and Neon on the approved list, under company-owned accounts? (ADR-0007)
 - Who in IT owns DMZ placement and the penetration test?

@@ -2,22 +2,23 @@
  * Apply migrations.  Usage:  npm run db:migrate -- <target>
  *   gateway | landing | product_a | test | all   (all = gateway, landing, product_a)
  *
- * Uses the matching *_DB_URL from the environment or .env. With Neon, use the
- * direct (non-pooled) connection string for migrations.
+ * Always uses the DIRECT connection (Neon: DATABASE_URL_UNPOOLED), never the
+ * pooler: migrations need session state. Database source: see
+ * packages/core/src/db/config.ts (Neon by default if its URL is present).
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
-import { describeDbUrl, migrate } from '@igw/core';
+import { databaseUrl, dbSource, describeDbUrl, migrate, pgConfig, type DatabaseName } from '@igw/core';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 const targets = {
-  gateway: { env: 'GATEWAY_DB_URL', dir: 'db/migrations/gateway' },
-  test: { env: 'TEST_GATEWAY_DB_URL', dir: 'db/migrations/gateway' },
-  landing: { env: 'LANDING_DB_URL', dir: 'db/migrations/landing' },
-  product_a: { env: 'PRODUCT_A_DB_URL', dir: 'db/migrations/product_a' },
-} as const;
+  gateway: { db: 'gateway', dir: 'db/migrations/gateway' },
+  test: { db: 'gateway_test', dir: 'db/migrations/gateway' },
+  landing: { db: 'landing', dir: 'db/migrations/landing' },
+  product_a: { db: 'product_a', dir: 'db/migrations/product_a' },
+} as const satisfies Record<string, { db: DatabaseName; dir: string }>;
 type Target = keyof typeof targets;
 
 const arg = process.argv[2];
@@ -33,16 +34,19 @@ if (selected.length === 0) {
   process.exit(2);
 }
 
+console.log(`Database source: ${dbSource()}`);
 let failed = false;
 for (const name of selected) {
-  const { env, dir } = targets[name];
-  const url = process.env[env];
-  if (!url) {
-    console.error(`[${name}] ${env} is not set. Skipping.`);
+  const { db, dir } = targets[name];
+  let url: string;
+  try {
+    url = databaseUrl(db, 'direct');
+  } catch (err) {
+    console.error(`[${name}] ${err instanceof Error ? err.message : String(err)}`);
     failed = true;
     continue;
   }
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client(pgConfig(url));
   try {
     await client.connect();
     const result = await migrate(client, path.resolve(dir));

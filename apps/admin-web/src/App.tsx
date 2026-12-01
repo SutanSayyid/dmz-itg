@@ -8,6 +8,7 @@ import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { AuditPage } from '@/pages/audit';
 import { DatasetsPage } from '@/pages/datasets';
+import { ExplorePage } from '@/pages/explore';
 import { OverviewPage } from '@/pages/overview';
 import { ProductPage } from '@/pages/product';
 import { ProductsPage } from '@/pages/products';
@@ -91,6 +92,9 @@ export function App({ api }: { api: GatewayApi }) {
       break;
     case 'datasets':
       page = <DatasetsPage />;
+      break;
+    case 'explore':
+      page = <ExplorePage key={route.dataset} name={route.dataset} />;
       break;
     case 'audit':
       page = <AuditPage />;

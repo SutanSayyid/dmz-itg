@@ -44,6 +44,8 @@
   --ground-line: rgb(15 23 41 / 0.035);
   --scrim: rgb(15 23 41 / 0.32);
   --tooltip: #0f1729;
+  /* Single-series bar fill: advance green stepped to pass 3:1 on the card (dataviz validator). */
+  --chart-bar: #6a9a2c;
 }
 
 .dark {
@@ -72,6 +74,7 @@
   --ground-line: rgb(232 236 243 / 0.035);
   --scrim: rgb(0 0 0 / 0.55);
   --tooltip: #e8ecf3;
+  --chart-bar: #7ab034;
 }
 
 @theme inline {
@@ -82,6 +85,7 @@
   --color-muted: var(--muted);
   --color-line: var(--line);
   --color-chart-grid: var(--chart-grid);
+  --color-chart-bar: var(--chart-bar);
   --color-advance: var(--advance);
   --color-advance-hover: var(--advance-hover);
   --color-on-advance: var(--on-advance);

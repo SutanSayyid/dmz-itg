@@ -110,6 +110,34 @@ describe('data API', () => {
       expect(new Set(seen).size).toBe(120);
       expect(seen[0]).toBe('2025-01/Jakarta');
     });
+
+    it('structured queries: every filter shape, in row and grouped mode, matches the owner-computed answer', async () => {
+      const p = await seedProduct(h, { scopes: ['read:dataset.sales_summary'], rateLimit: 1000 });
+      const truth = async (where: string, params: unknown[]) =>
+        (await h.owner.query<{ n: number; total: string }>(
+          `SELECT count(*)::int AS n, coalesce(sum(total_amount_idr), 0)::text AS total FROM curated.sales_summary WHERE ${where}`,
+          params,
+        )).rows[0]!;
+      const cases: [string, string, unknown[]][] = [
+        ['f.region=Jakarta', 'region = $1', ['Jakarta']],
+        ['f.region=Jakarta,Medan', 'region = ANY($1)', [['Jakarta', 'Medan']]],
+        ['f.month=2025-03', "month = '2025-03-01'", []],
+        ['f.month.gte=2025-07&f.month.lte=2025-09', "month BETWEEN '2025-07-01' AND '2025-09-01'", []],
+        ['f.order_count.gte=40&f.region=Bandung', 'order_count >= 40 AND region = $1', ['Bandung']],
+        ['f.total_amount_idr.lte=50000000', 'total_amount_idr <= 50000000', []],
+      ];
+      for (const [q, where, params] of cases) {
+        const want = await truth(where, params);
+        const rows = await get(h, `/v1/datasets/sales_summary?${q}&page_size=500`, p.key);
+        expect(rows.statusCode, `${q}: ${rows.body}`).toBe(200);
+        expect(rows.json<{ rows: unknown[] }>().rows, q).toHaveLength(want.n);
+        const agg = await get(h, `/v1/datasets/sales_summary?${q}&sum=total_amount_idr&count=1`, p.key);
+        expect(agg.statusCode, `${q}: ${agg.body}`).toBe(200);
+        const row = agg.json<{ rows: { sum_total_amount_idr: string | null; row_count: number }[] }>().rows[0]!;
+        expect(row.row_count, q).toBe(want.n);
+        expect(row.sum_total_amount_idr ?? '0', q).toBe(want.total);
+      }
+    });
   });
 
   describe('S15-S16 injection and malformed input', () => {

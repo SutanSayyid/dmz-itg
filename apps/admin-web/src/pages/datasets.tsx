@@ -1,10 +1,12 @@
+import { Telescope } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Table, TableCell, TableEmpty, TableHead, TableRow } from '@/components/ui/table';
 import { ErrorNote, Loading, PageHeader } from '@/components/gateway';
 import { useApp, useLoad } from '@/lib/app-context';
 
 export function DatasetsPage() {
-  const { api } = useApp();
+  const { api, navigate } = useApp();
   const datasets = useLoad(() => api.datasets(), [api]);
   const products = useLoad(() => api.products(), [api]);
 
@@ -12,7 +14,7 @@ export function DatasetsPage() {
     <div className="grid gap-6">
       <PageHeader
         title="Datasets"
-        description="The allowlist. A product can only be granted a dataset listed here, and only these columns are ever returned"
+        description="The allowlist. A product can only be granted a dataset listed here, and only these columns are ever returned. Explore one to preview it before issuing a key"
       />
       <Card className="overflow-hidden">
         {datasets.error ? (
@@ -30,11 +32,12 @@ export function DatasetsPage() {
                 <TableHead>Scope</TableHead>
                 <TableHead>What it holds</TableHead>
                 <TableHead>Columns returned</TableHead>
+                <TableHead className="w-0" />
               </tr>
             </thead>
             <tbody>
               {datasets.data.length === 0 ? (
-                <TableEmpty colSpan={3}>No datasets on the allowlist yet. They are added by a reviewed database migration.</TableEmpty>
+                <TableEmpty colSpan={4}>No datasets on the allowlist yet. They are added by a reviewed database migration.</TableEmpty>
               ) : (
                 datasets.data.map((d) => (
                   <TableRow key={d.name}>
@@ -48,6 +51,12 @@ export function DatasetsPage() {
                           </span>
                         ))}
                       </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button size="sm" onClick={() => navigate(`/datasets/${encodeURIComponent(d.name)}`)}>
+                        <Telescope />
+                        Explore
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))

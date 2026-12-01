@@ -26,14 +26,19 @@ export {
   type VerifiedKey,
 } from './keys';
 export * from './schemas';
+export { DATASET_NAME, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decodeCursor, encodeCursor } from './datasets';
 export {
-  DATASET_NAME,
-  DATASET_QUERIES,
-  DEFAULT_PAGE_SIZE,
-  MAX_PAGE_SIZE,
-  decodeCursor,
-  encodeCursor,
-  type DatasetQuery,
-} from './datasets';
+  AGGREGATES,
+  DATASET_DEFS,
+  MAX_AGGREGATE_ROWS,
+  QueryError,
+  buildAggregateQuery,
+  buildRowQuery,
+  isAggregate,
+  parseQuerySpec,
+  type ColumnDef,
+  type DatasetDef,
+  type QuerySpec,
+} from './query';
 export { decryptSecret, encryptSecret, parseEncryptionKey } from './secrets';
 export { splitSql } from './db/split';

@@ -67,7 +67,8 @@ Curated (MVP): a seeded synthetic view `curated.sales_summary` in the gateway DB
 |---|---|---|---|
 | GET | /v1/health | none | Returns `{status:"ok"}` only; no version or internals |
 | GET | /v1/datasets | key | Lists datasets this key's product is scoped for |
-| GET | /v1/datasets/{name}?page_size=&cursor= | key + scope | Keyset pagination, page_size 1-500, columns from allowlist only |
+| GET | /v1/datasets/{name}?page_size=&cursor= | key + scope | Keyset pagination, page_size 1-500, columns from allowlist only. Filters `f.<col>=a,b`, `f.<col>.gte/lte=` (ADR-0011) |
+| GET | /v1/datasets/{name}?group_by=&sum=&avg=&min=&max=&count=1&order_by=&limit= | key + scope | Grouped mode (ADR-0011): one response, at most 1,000 groups; columns from the allowlist only, values as bind parameters |
 
 Errors are uniform JSON `{error: {code, message, request_id}}`; no stack traces. 401 for any key problem (missing, malformed, unknown, expired, revoked: same message, so an attacker cannot tell which). 403 for missing scope. 429 with Retry-After.
 
@@ -77,7 +78,8 @@ All paths below are prefixed with `/api`. `/health`; `/auth/login`, `/auth/callb
 `/products/{id}/keys` (GET, POST), `/keys/{id}/rotate` (POST), `/keys/{id}/revoke` (POST);
 `/products/{id}/scopes` (GET, PUT);
 `/products/{id}/connector` (GET, PUT), `/connectors/{id}/run` (POST), `/connectors/{id}/runs` (GET);
-`/datasets` (GET); `/audit` (GET, `product_id`, `limit`), `/audit.csv` (GET, Phase 5); `/overview` (GET).
+`/datasets` (GET); `/audit` (GET, `product_id`, `limit`), `/audit.csv` (GET, Phase 5); `/overview` (GET);
+`/explore/datasets` (GET), `/explore/query` (POST, viewer+), `/explore/sql` (POST, admin only) (Phase 6, ADR-0011).
 All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 6. API key design (ADR-0004)
@@ -106,7 +108,7 @@ All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 8. Security controls (summary)
 - **Network (prod, owned by IT):** data-api behind WAF/reverse proxy in DMZ with TLS 1.2+; admin apps and gateway DB on internal network only; puller on-prem with outbound-only rules to approved product DB hosts.
-- **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, products (for rate limit and disabled check), curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at; no access to connectors or reading audit_events), `igw_puller` (SELECT connectors, products; INSERT/UPDATE connector_runs; INSERT audit_events; write landing DB). The three are NOLOGIN group roles created by migration; each environment creates its own LOGIN user per app as a member of exactly one of them, so no password is in the repo. No app uses a superuser.
+- **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, products (for rate limit and disabled check), curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at; no access to connectors or reading audit_events), `igw_puller` (SELECT connectors, products; INSERT/UPDATE connector_runs; INSERT audit_events; write landing DB), `igw_explorer` (admin Explore and SQL console: SELECT on curated.* only, ADR-0011). The four are NOLOGIN group roles created by migration; each environment creates its own LOGIN user per app as a member of exactly one of them, so no password is in the repo. No app uses a superuser.
 - **Audit integrity:** trigger raising an error on UPDATE/DELETE of audit_events; no role except the DB owner may alter it; prod: ship audit to IT's log platform.
 - **HTTP:** helmet security headers (CSP `default-src 'self'`, frame-ancestors none, HSTS in prod), no CORS anywhere: admin-api is same-origin with admin-web (ADR-0008) and state-changing calls require Origin = ADMIN_ALLOWED_ORIGIN plus a CSRF token; data-api is server-to-server, 1 MB body limit, 10 s timeout.
 - **Secrets:** .env locally, secret store in prod; pepper and encryption key rotated yearly or on suspicion (procedure in RUNBOOK).

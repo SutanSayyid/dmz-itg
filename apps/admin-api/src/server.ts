@@ -24,9 +24,16 @@ if (!onVercel && existsSync(envFile)) process.loadEnvFile(envFile);
 
 const config = loadConfig();
 const pool = new pg.Pool({ ...pgConfig(config.dbUrl), max: 5, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 });
-// On Fluid compute, release idle connections before an instance is suspended (Neon + Vercel guidance).
-if (onVercel) attachDatabasePool(pool);
-const app = await buildApp({ config, pool, oidc: createOidc(config.oidc) });
+// On Fluid compute, release idle connections before an instance is suspended (Neon + Vercel guidance), below.
+// Explore runs on its own login (member of igw_explorer only), with client-side and server-side timeouts.
+const explorer = config.explorerDbUrl
+  ? new pg.Pool({ ...pgConfig(config.explorerDbUrl), max: 3, statement_timeout: 5000, query_timeout: 8000, connectionTimeoutMillis: 10_000 })
+  : undefined;
+if (onVercel) {
+  attachDatabasePool(pool);
+  if (explorer) attachDatabasePool(explorer);
+}
+const app = await buildApp({ config, pool, oidc: createOidc(config.oidc), ...(explorer ? { explorer } : {}) });
 
 const shutdown = async () => {
   await app.close();

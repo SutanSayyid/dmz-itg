@@ -20,6 +20,8 @@ export interface AdminConfig {
   roles: { source: 'groups' } | { source: 'emails'; admins: Set<string>; viewers: Set<string> };
   /** AES-256-GCM key for connector passwords (DESIGN 8). */
   encryptionKey: Buffer;
+  /** Login for the Explore screen (member of igw_explorer only). Unset: Explore is off. */
+  explorerDbUrl?: string;
   /** Cloud only: internal puller service (Vercel binding) and its trigger secret. */
   puller?: { url: string; secret: string };
   sessionIdleSeconds: number;
@@ -50,6 +52,7 @@ const schema = z.object({
   ROLE_SOURCE: z.enum(['groups', 'emails']).default('groups'),
   ROLE_ADMIN_EMAILS: z.string().default(''),
   ROLE_VIEWER_EMAILS: z.string().default(''),
+  EXPLORER_DB_PASSWORD: z.string().min(24).optional(),
   PULLER_URL: z.url().optional(),
   PULLER_TRIGGER_SECRET: z.string().min(32).optional(),
 });
@@ -96,6 +99,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     groups: { admin: e.ADMIN_GROUP, viewer: e.VIEWER_GROUP },
     roles: e.ROLE_SOURCE === 'emails' ? { source: 'emails', admins, viewers } : { source: 'groups' },
     encryptionKey: parseEncryptionKey(e.CONNECTOR_ENCRYPTION_KEY),
+    ...(e.EXPLORER_DB_PASSWORD ? { explorerDbUrl: withCredentials(databaseUrl('gateway', 'pooled', env), 'igw_explorer_app', e.EXPLORER_DB_PASSWORD) } : {}),
     ...(e.PULLER_URL && e.PULLER_TRIGGER_SECRET ? { puller: { url: e.PULLER_URL, secret: e.PULLER_TRIGGER_SECRET } } : {}),
     sessionIdleSeconds: e.SESSION_IDLE_MINUTES * 60,
     sessionMaxSeconds: e.SESSION_MAX_HOURS * 3600,

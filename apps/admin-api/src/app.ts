@@ -8,6 +8,7 @@ import type { AdminConfig } from './config';
 import { requireRole, sendError } from './http';
 import type { OidcProvider } from './oidc';
 import { registerConnectorRoutes } from './routes/connectors';
+import { registerExploreRoutes } from './routes/explore';
 import { registerGatewayRoutes } from './routes/gateway';
 import {
   createSession,
@@ -35,6 +36,8 @@ declare module 'fastify' {
 export interface AppDeps {
   config: AdminConfig;
   pool: Pool;
+  /** Pool for the explorer-only login (Phase 6). Absent: Explore answers 503. */
+  explorer?: Pool;
   oidc: OidcProvider;
   /** Where logs go (default stdout). Tests pass a stream to inspect redaction. */
   logStream?: NodeJS.WritableStream;
@@ -268,6 +271,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   registerGatewayRoutes(app, { pool, pepper: config.pepper });
   registerConnectorRoutes(app, { pool, encryptionKey: config.encryptionKey, puller: config.puller });
+  registerExploreRoutes(app, { pool, explorer: deps.explorer });
 
   deps.extraRoutes?.(app);
   return app;

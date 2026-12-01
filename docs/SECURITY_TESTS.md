@@ -41,3 +41,8 @@ Each line should also exist as an automated test in tests/security/ (Claude writ
 - [ ] S23 Using the igw_data DB role, an UPDATE on products or product_scopes fails.
 - [ ] S24 `npm audit` shows no high or critical issues.
 - [ ] S25 The puller only copies tables listed for the connector, and refuses to run if its DB user can write.
+
+## Explore (Phase 6, ADR-0011)
+- [ ] S27 Structured queries: unknown columns, operators or parameters and badly typed values are 400; values are bind parameters, never SQL text; results match an owner-computed answer for every filter shape.
+- [ ] S28 SQL console: viewers get 403; as admin, admin tables, writes, DDL, chained statements, data-modifying CTEs, role changes, file reads and long queries are all refused; results are capped at 1,000 rows; every attempt is audited.
+- [ ] S29 App logins: the setup helper refuses to leave an app or reader login with superuser, createrole, createdb, replication or bypassrls.

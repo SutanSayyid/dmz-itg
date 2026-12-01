@@ -16,6 +16,8 @@ export type TestUser = keyof typeof PASSWORDS;
 
 /** Test role, separate from igw_admin_app so a test run never changes the dev app's password. */
 const TEST_APP_ROLE = 'igw_admin_test';
+/** Test login for Explore, a member of igw_explorer only (like igw_explorer_app). */
+const TEST_EXPLORER_ROLE = 'igw_explorer_test';
 
 export interface AdminHarness {
   app: FastifyInstance;
@@ -36,11 +38,19 @@ export async function startAdmin(extraRoutes?: AppDeps['extraRoutes']): Promise<
     dbUrl: withCredentials(testDbUrl(), TEST_APP_ROLE, password),
   };
   const pool = new pg.Pool({ ...pgConfig(config.dbUrl), max: 3 });
+  const explorerPassword = randomBytes(24).toString('base64url');
+  await ensureAppLoginRole(owner, TEST_EXPLORER_ROLE, 'igw_explorer', explorerPassword);
+  const explorer = new pg.Pool({
+    ...pgConfig(withCredentials(testDbUrl(), TEST_EXPLORER_ROLE, explorerPassword)),
+    max: 2,
+    statement_timeout: 5000,
+    query_timeout: 8000,
+  });
   const logStream = new PassThrough();
   let logText = '';
   logStream.on('data', (chunk: Buffer) => (logText += chunk.toString()));
 
-  const app = await buildApp({ config, pool, oidc: createOidc(config.oidc), logStream, ...(extraRoutes ? { extraRoutes } : {}) });
+  const app = await buildApp({ config, pool, explorer, oidc: createOidc(config.oidc), logStream, ...(extraRoutes ? { extraRoutes } : {}) });
   return {
     app,
     config,
@@ -49,6 +59,7 @@ export async function startAdmin(extraRoutes?: AppDeps['extraRoutes']): Promise<
     close: async () => {
       await app.close();
       await pool.end();
+      await explorer.end();
       await owner.end();
     },
   };

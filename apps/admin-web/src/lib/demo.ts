@@ -7,7 +7,7 @@
  * The real build does not include this file.
  */
 import type { ApiKeyMeta, AuditEventView, Connector, ConnectorRun, Dataset, KeyStatus, NewApiKey, Overview, Product } from '@igw/core/schemas';
-import { ApiError, type GatewayApi, type Me, type Role, type ScopeGrant } from './api';
+import { ApiError, type ExploreDataset, type ExploreResult, type GatewayApi, type Me, type Role, type ScopeGrant } from './api';
 
 const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const rand = (n: number) => {
@@ -44,6 +44,87 @@ const datasets: Dataset[] = [
     columns: ['month', 'region', 'order_count', 'total_amount_idr'],
   },
 ];
+
+const exploreDefs: ExploreDataset[] = [
+  {
+    name: 'regional_targets',
+    description: 'Yearly revenue target per sales region',
+    columns: [{ name: 'year', type: 'integer' }, { name: 'region', type: 'text' }, { name: 'target_amount_idr', type: 'numeric' }],
+  },
+  {
+    name: 'sales_summary',
+    description: 'Monthly order count and revenue per sales region',
+    columns: [
+      { name: 'month', type: 'month' }, { name: 'region', type: 'text' },
+      { name: 'order_count', type: 'integer' }, { name: 'total_amount_idr', type: 'numeric' },
+    ],
+  },
+];
+
+/** Sample rows for the preview's Explore screen: deterministic, synthetic. */
+const REGIONS = ['Jakarta', 'Surabaya', 'Bandung', 'Medan', 'Makassar'];
+const sampleRows: Record<string, Record<string, string | number>[]> = {
+  sales_summary: REGIONS.flatMap((region, r) =>
+    Array.from({ length: 12 }, (_, m) => {
+      const orders = 40 + ((r * 17 + m * 11) % 37);
+      return { month: `2025-${String(m + 1).padStart(2, '0')}`, region, order_count: orders, total_amount_idr: orders * (180_000 + r * 25_000) };
+    }),
+  ),
+  regional_targets: REGIONS.flatMap((region, r) => [2025, 2026].map((year) => ({ year, region, target_amount_idr: (9 + r) * 1e8 + (year - 2025) * 5e7 }))),
+};
+
+/** In-browser version of the structured query rules (preview only; the real rules live in packages/core). */
+function demoQuery(name: string, p: Record<string, string>): ExploreResult {
+  const def = exploreDefs.find((d) => d.name === name);
+  if (!def) throw new ApiError(404, 'not_found', 'Not found.');
+  const cols = def.columns.map((c) => c.name);
+  let rows = [...(sampleRows[name] ?? [])];
+  const groupBy = p['group_by']?.split(',').filter(Boolean) ?? [];
+  const metrics: { fn: string; col: string }[] = [];
+  for (const [k, v] of Object.entries(p)) {
+    const f = /^f\.(\w+)(?:\.(gte|lte))?$/.exec(k);
+    if (f) {
+      if (!cols.includes(f[1]!)) throw new ApiError(400, 'bad_request', `Unknown column in filter: ${f[1]!}`);
+      const c = f[1]!;
+      const values = v.split(',').map((s) => s.trim());
+      rows = rows.filter((r) => {
+        const x = r[c]!;
+        if (!f[2]) return values.includes(String(x));
+        return f[2] === 'gte' ? String(x) >= v || Number(x) >= Number(v) : String(x) <= v || Number(x) <= Number(v);
+      });
+    } else if (['sum', 'avg', 'min', 'max'].includes(k)) {
+      for (const col of v.split(',')) metrics.push({ fn: k, col });
+    }
+  }
+  const aggregate = groupBy.length > 0 || metrics.length > 0 || p['count'] === '1';
+  const api_path = `/v1/datasets/${name}${Object.keys(p).length ? `?${new URLSearchParams(p).toString()}` : ''}`;
+  if (!aggregate) return { dataset: name, mode: 'rows', columns: cols, rows: rows.slice(0, 100), api_path };
+  const groups = new Map<string, Record<string, string | number>[]>();
+  for (const r of rows) {
+    const key = groupBy.map((g) => String(r[g])).join('|');
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  const outCols = [...groupBy, ...metrics.map((m) => `${m.fn}_${m.col}`), ...(p['count'] === '1' ? ['row_count'] : [])];
+  let out = [...groups.values()].map((g) => {
+    const o: Record<string, unknown> = {};
+    for (const d of groupBy) o[d] = g[0]![d];
+    for (const m of metrics) {
+      const xs = g.map((r) => Number(r[m.col]));
+      const v = m.fn === 'sum' ? xs.reduce((a, b) => a + b, 0) : m.fn === 'avg' ? xs.reduce((a, b) => a + b, 0) / xs.length : m.fn === 'min' ? Math.min(...xs) : Math.max(...xs);
+      o[`${m.fn}_${m.col}`] = String(Math.round(v * 100) / 100);
+    }
+    if (p['count'] === '1') o['row_count'] = g.length;
+    return o;
+  });
+  const ob = p['order_by'];
+  if (ob) {
+    const c = ob.replace(/^-/, '');
+    const dir = ob.startsWith('-') ? -1 : 1;
+    const num = (x: unknown) => Number(x);
+    out = out.sort((a, b) => (Number.isNaN(num(a[c])) ? String(a[c]).localeCompare(String(b[c])) : num(a[c]) - num(b[c])) * dir);
+  }
+  return { dataset: name, mode: 'aggregate', columns: outCols, rows: out.slice(0, Number(p['limit'] ?? 1000)), api_path };
+}
 
 function seed() {
   const P = {
@@ -320,6 +401,10 @@ export function createDemoApi(): GatewayApi & { setRole(role: Role): void; role:
     },
     connectorRuns: (connectorId) => delay(db.runs[connectorId] ?? []),
     datasets: () => delay(datasets),
+    exploreDatasets: () => delay(exploreDefs),
+    exploreQuery: (dataset, params) => delay(demoQuery(dataset, params)),
+    exploreSql: () =>
+      Promise.reject(new ApiError(501, 'demo', 'The design preview has no database, so SQL cannot run here. The query builder works on sample rows.')),
     audit: (productId) => delay(productId ? db.audit.filter((e) => e.details['product_id'] === productId) : db.audit),
   };
 }

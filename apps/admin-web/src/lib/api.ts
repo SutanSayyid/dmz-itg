@@ -25,6 +25,28 @@ export interface Me {
   session: { idle_timeout_minutes: number };
 }
 
+export interface ExploreDataset {
+  name: string;
+  description: string;
+  columns: { name: string; type: 'text' | 'integer' | 'numeric' | 'month' }[];
+}
+
+export interface ExploreResult {
+  dataset: string;
+  mode: 'rows' | 'aggregate';
+  columns: string[];
+  rows: Record<string, unknown>[];
+  /** The same query as a data API path, for a dashboard to call with its key. */
+  api_path: string;
+}
+
+export interface SqlResult {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  truncated: boolean;
+  ms: number;
+}
+
 export interface ScopeGrant {
   scope: string;
   granted_by: string;
@@ -53,6 +75,9 @@ export interface GatewayApi {
   saveConnector(productId: string, body: ConnectorPut): Promise<Connector>;
   runConnector(connectorId: string): Promise<ConnectorRun>;
   connectorRuns(connectorId: string): Promise<ConnectorRun[]>;
+  exploreDatasets(): Promise<ExploreDataset[]>;
+  exploreQuery(dataset: string, params: Record<string, string>): Promise<ExploreResult>;
+  exploreSql(sql: string): Promise<SqlResult>;
 }
 
 export class ApiError extends Error {
@@ -127,6 +152,9 @@ export function createHttpApi(): GatewayApi {
     saveConnector: (productId, body) => request('PUT', `/api/products/${encodeURIComponent(productId)}/connector`, body),
     runConnector: (connectorId) => request('POST', `/api/connectors/${encodeURIComponent(connectorId)}/run`),
     connectorRuns: (connectorId) => request('GET', `/api/connectors/${encodeURIComponent(connectorId)}/runs`),
+    exploreDatasets: () => request('GET', '/api/explore/datasets'),
+    exploreQuery: (dataset, params) => request('POST', '/api/explore/query', { dataset, params }),
+    exploreSql: (sql) => request('POST', '/api/explore/sql', { sql }),
     audit: (productId) =>
       request('GET', productId ? `/api/audit?product_id=${encodeURIComponent(productId)}&limit=500` : '/api/audit?limit=500'),
   };

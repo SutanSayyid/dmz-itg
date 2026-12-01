@@ -3,10 +3,16 @@ import helmet from '@fastify/helmet';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import {
+  DATASET_DEFS,
   DATASET_NAME,
-  DATASET_QUERIES,
   DEFAULT_PAGE_SIZE,
+  QueryError,
+  buildAggregateQuery,
+  buildRowQuery,
+  isAggregate,
+  parseQuerySpec,
   KEY_PATTERN,
+  MAX_AGGREGATE_ROWS,
   MAX_PAGE_SIZE,
   decodeCursor,
   encodeCursor,
@@ -164,11 +170,11 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
   }
 
   /** Datasets this product may read: scoped AND in the DB allowlist AND known to this code. */
-  async function readable(productScopes: string[]): Promise<{ name: string; description: string; columns: readonly string[] }[]> {
+  async function readable(productScopes: string[]): Promise<{ name: string; description: string; columns: { name: string; type: string }[] }[]> {
     const { rows } = await pool.query<{ name: string; description: string }>('SELECT name, description FROM datasets ORDER BY name');
     return rows
-      .filter((d) => DATASET_QUERIES[d.name] && productScopes.includes(`read:dataset.${d.name}`))
-      .map((d) => ({ name: d.name, description: d.description, columns: DATASET_QUERIES[d.name]!.columns }));
+      .filter((d) => DATASET_DEFS[d.name] && productScopes.includes(`read:dataset.${d.name}`))
+      .map((d) => ({ name: d.name, description: d.description, columns: DATASET_DEFS[d.name]!.columns.map((c) => ({ name: c.name, type: c.kind })) }));
   }
 
   app.get('/v1/health', (_request, reply) => reply.send({ status: 'ok' }));
@@ -184,16 +190,46 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
     { preHandler: authenticate },
     async (request, reply) => {
       const name = request.params.name;
-      const query = DATASET_NAME.test(name) ? DATASET_QUERIES[name] : undefined;
-      const listed = query ? (await pool.query('SELECT 1 FROM datasets WHERE name = $1', [name])).rowCount : 0;
-      if (!query || !listed) return sendError(reply, request, 404, 'not_found', 'Not found.');
+      const def = DATASET_NAME.test(name) ? DATASET_DEFS[name] : undefined;
+      const listed = def ? (await pool.query('SELECT 1 FROM datasets WHERE name = $1', [name])).rowCount : 0;
+      if (!def || !listed) return sendError(reply, request, 404, 'not_found', 'Not found.');
       request.auditDataset = name;
       if (!request.apiKey!.scopes.includes(`read:dataset.${name}`)) {
         return sendError(reply, request, 403, 'forbidden', 'This key is not allowed to read this dataset.');
       }
 
-      const { page_size, cursor, ...rest } = request.query;
-      if (Object.keys(rest).length > 0) return sendError(reply, request, 400, 'bad_request', 'Unknown query parameter.');
+      // Structured query (Phase 6): only names from the dataset definition, values as parameters.
+      let parsed;
+      try {
+        parsed = parseQuerySpec(def, request.query);
+      } catch (err) {
+        if (err instanceof QueryError) return sendError(reply, request, 400, 'bad_request', err.message);
+        throw err;
+      }
+      const { spec, used } = parsed;
+      const { page_size, cursor } = request.query;
+      const unknown = Object.keys(request.query).filter((k) => !used.has(k) && k !== 'page_size' && k !== 'cursor');
+      if (unknown.length > 0) return sendError(reply, request, 400, 'bad_request', 'Unknown query parameter.');
+
+      if (isAggregate(spec)) {
+        if (page_size !== undefined || cursor !== undefined) {
+          return sendError(reply, request, 400, 'bad_request', 'Use limit (not page_size or cursor) with group_by, sum, avg, min, max or count.');
+        }
+        let q;
+        try {
+          q = buildAggregateQuery(def, spec);
+        } catch (err) {
+          if (err instanceof QueryError) return sendError(reply, request, 400, 'bad_request', err.message);
+          throw err;
+        }
+        const { rows } = await pool.query<Record<string, unknown>>(q.text, q.params);
+        request.auditRows = rows.length;
+        return { dataset: name, mode: 'aggregate', columns: q.columns, rows };
+      }
+
+      if (spec.orderBy || spec.limit !== MAX_AGGREGATE_ROWS) {
+        return sendError(reply, request, 400, 'bad_request', 'order_by and limit apply to aggregate queries; use page_size and cursor for rows.');
+      }
       let size = DEFAULT_PAGE_SIZE;
       if (page_size !== undefined) {
         if (!/^[0-9]{1,6}$/.test(page_size) || Number(page_size) < 1 || Number(page_size) > MAX_PAGE_SIZE) {
@@ -208,15 +244,17 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
         after = decoded;
       }
 
-      const { rows } = await pool.query<Record<string, unknown> & { row_id: string }>(query.sql, [after.toString(), size + 1]);
+      const q = buildRowQuery(def, spec, after.toString(), size + 1);
+      const { rows } = await pool.query<Record<string, unknown> & { row_id: string }>(q.text, q.params);
       const page = rows.slice(0, size);
       const last = page.at(-1);
       request.auditRows = page.length;
       return {
         dataset: name,
-        columns: query.columns,
-        // Only allowlisted columns leave the API (S9); row_id stays internal.
-        rows: page.map((r) => Object.fromEntries(query.columns.map((c) => [c, r[c]]))),
+        mode: 'rows',
+        columns: q.columns,
+        // Only defined columns leave the API (S9); row_id stays internal.
+        rows: page.map((r) => Object.fromEntries(q.columns.map((c) => [c, r[c]]))),
         next_cursor: rows.length > size && last ? encodeCursor(last.row_id) : null,
       };
     },

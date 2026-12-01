@@ -37,6 +37,7 @@ const entries: [string | null, string][] = [
   ['ADMIN_API_DB_PASSWORD', pw()],
   ['DATA_API_DB_PASSWORD', pw()],
   ['PULLER_DB_PASSWORD', pw()],
+  ['EXPLORER_DB_PASSWORD', pw()],
   [null, '# Read-only login the puller uses on product_a (npm run db:app-users creates it)'],
   ['PRODUCT_A_READER_PASSWORD', pw()],
   [null, ''],

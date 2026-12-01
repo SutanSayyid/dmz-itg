@@ -14,7 +14,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Box
     items: [
       { to: '/', label: 'Overview', icon: LayoutGrid, match: ['overview'] },
       { to: '/products', label: 'Products', icon: Boxes, match: ['products', 'product'] },
-      { to: '/datasets', label: 'Datasets', icon: Database, match: ['datasets'] },
+      { to: '/datasets', label: 'Datasets', icon: Database, match: ['datasets', 'explore'] },
     ],
   },
   {

@@ -24,10 +24,20 @@ const FROM_DOT_ENV = [
   'ADMIN_API_DB_PASSWORD',
   'DATA_API_DB_PASSWORD',
   'PULLER_DB_PASSWORD',
+  'EXPLORER_DB_PASSWORD',
 ];
+// Who is an admin/viewer is set by a person in the Vercel dashboard. Never overwrite it
+// from a file unless asked: `--with-role-lists`.
+const ROLE_LISTS = ['ROLE_ADMIN_EMAILS', 'ROLE_VIEWER_EMAILS'];
+const withRoleLists = process.argv.includes('--with-role-lists');
+
 const values: Record<string, string> = {};
 for (const k of FROM_DOT_ENV) if (dotEnv[k]) values[k] = dotEnv[k];
-for (const [k, v] of Object.entries(cloud)) if (v !== undefined && v !== '') values[k] = v;
+for (const [k, v] of Object.entries(cloud)) {
+  if (v === undefined || v === '') continue;
+  if (ROLE_LISTS.includes(k) && !withRoleLists) continue;
+  values[k] = v;
+}
 
 const token = process.env['VERCEL_TOKEN'];
 const headers = { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };

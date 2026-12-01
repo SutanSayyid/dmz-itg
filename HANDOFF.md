@@ -1,48 +1,55 @@
 # Handoff   2026-12-01   by builder (+ Claude)
 
 ## Goal of this session
-Finish the MVP end to end: Phase 3 (data API), Phase 4 (puller), cloud login (Neon Auth) and the cloud database, ready for Vercel.
+Run the MVP end to end on Vercel + Neon, then add querying: admins and viewers can explore a dataset before a key is issued, and products and dashboards use the same query with their key.
 
 ## Done
-- Phases 0-2, the UI redesign and Vercel services config: see git history.
-- Phase 3 data API (apps/data-api, `/v1`): Bearer keys with one uniform 401, scopes (403), datasets from a code allowlist with fixed SQL, keyset pagination, page_size 1-500, allowlisted columns only, Postgres rate limit per key with Retry-After, audit of every call, own DB login. Tests S3/S4 (HTTP), S7-S9, S15-S16, S19-S20, S22, S26.
-- Phase 4 puller: connector form (password write-only, AES-256-GCM bound to the connector), Run now and schedules, worker that copies only contracted tables read-only into landing `<product>__<table>`; refuses superuser/owner/writable users and unknown column types. Tests S21, S25 and more. UI "Data pull" tab.
-- Local end to end (real browser, Keycloak, all apps): admin signs in, registers a product, grants a dataset, generates a key; data API returns rows (200), refuses an ungranted dataset (403) and no key (401); Run now pulls 500 rows into landing; revoking the key makes the next data API call 401; activity lists every step.
-- Neon Auth enabled on the Neon project; verified it is a standard OIDC provider (PKCE S256, EdDSA ID tokens, email_verified). admin-api supports it by configuration plus email role lists (ADR-0010); sign-in page (GitHub/Google only) at /auth/sign-in.
-- Neon databases set up from this sandbox over HTTPS (`npm run neon:setup`): all migrations, app logins, read-only product login, 500 synthetic orders. Audit append-only trigger verified on Neon.
-- vercel.json: `web` /, `api` /api/*, `data` /v1/*, internal `puller` (binding from `api` for Run now). Verified with a local `vercel build`.
-- 124 tests passing.
+- **Live on Vercel** at https://dmz-itg.vercel.app with services `web` (/), `api` (/api/*), `data` (/v1/*) and an internal `puller`, all on Neon. Verified live:
+  - The data API with a key gives 200, and 403 for an ungranted dataset.
+  - Run now goes admin-api → binding → puller and copies 500 rows into Neon landing.
+  - A revoked key gives 401.
+- **Neon Auth login chain is live**: /api/auth/login → Neon Auth → our sign-in page (GitHub/Google). Waiting on your real Google email in `ROLE_ADMIN_EMAILS` (see Broken or risky).
+- **Phase 6a, querying (ADR-0011):**
+  - **Data API structured queries:**
+    - Filters: `f.<col>=a,b`, `f.<col>.gte|lte=`.
+    - Grouped mode: `group_by`, `sum|avg|min|max`, `count=1`, `order_by`, `limit` (at most 1,000).
+    - Columns come from a code allowlist; values are bind parameters.
+  - **Explore screen** (Datasets → Explore), for admins and viewers:
+    - Query builder, single-series bar chart and result table.
+    - The exact `/v1` URL and a curl line to copy into a product or dashboard.
+  - **SQL console** (admins only):
+    - One read-only SELECT as `igw_explorer_app`, which can read curated data only.
+    - 5 s limit and 1,000-row cap; the connection is thrown away after each statement.
+    - Every attempt is audited.
+  - Verified live on Vercel: the preview rows equal the data API rows for the copied URL with a key; admin tables, writes and role switching are refused; audit entries are written.
+- **Bugs found and fixed this session:**
+  - Filters on the data API used the wrong `$n` placeholder. Every filtered call failed; it was found in the browser check. A new end-to-end test compares every filter shape with an owner-computed answer.
+  - On Neon the app-login setup failed on re-run, because a non-superuser owner may not restate NOSUPERUSER. Logins are now created unprivileged and their attributes checked afterwards (test S29).
+- 137 tests passing locally (Docker); lint and type checks clean.
 
 ## Not done / in progress
-- **Not deployed to Vercel yet.** Needs a Vercel token (network secret for api.vercel.com) so env vars can be set without anyone seeing secrets, then: Neon Auth OAuth client for the Vercel domain, trusted domain, deploy, and a first GitHub/Google sign-in by a listed admin.
+- **Phase 6b, publish pulled data as datasets:** an admin picks a landing table and columns, and the puller materialises it into a `published` schema readable by the data API and Explore. Explore today covers the curated datasets only. Needs review: it adds dataset rows created at runtime (ADR-0011).
+- Phase 5: overview 401/403/429 counts, CSV export, CI, review pack.
 - No product "push" API: out of MVP scope (PRD 7) and ruled out by ADR-0005.
-- Phase 5 (overview counts, CSV export, CI, review pack) not started.
-- .env.example still blocked by the repo's deny rule.
+- .env.example is still blocked by the repo's deny rule (EXPLORER_DB_PASSWORD needs adding there).
 
 ## Decisions made (and why)
-- New dependencies this session: @neon/auth 0.8.2 (Neon's client for the sign-in page; maintained by Neon, released 2026-10-30), fastify 5.12.8 and @vercel/functions 3.11.3 for data-api/puller (already used by admin-api).
-- Vercel: services named `web` and `api` (your choice), `/api` public and `/` the UI, no bindings, real app by default (your choice: it must work for the showcase). New dependency `@vercel/functions` 3.11.3 (attachDatabasePool, recommended by Neon for pg on Fluid compute; released 2026-11-13, maintained by Vercel).
-- ADR-0009: UI stack and design preview. Inline styles allowed in the UI's CSP (Radix scroll lock injects a style element); scripts stay 'self' only.
-- Fonts: Inter for all UI text (reference picture and video), IBM Plex Mono for keys, codes, dates and numbers (GLOBAL-DESIGN numeric rule). GLOBAL-DESIGN's IBM Plex Sans body font was replaced by Inter on the builder's instruction.
-- Glass kept within GLOBAL-DESIGN: hairline + light edge, shadows only on floating layers, tints only for environment ownership.
-- Green (advance) is the one forward action per screen (Register product, Generate key, Rotate, Done); indigo (commit) saves inside a card (Save access, Save changes); red for revoke.
-- Audit query bug fixed: ordering by a text id put "999" after "1000". Queries now order by the numeric column.
+- **Raw SQL is an exception to the "no string-built SQL" rule**, approved by you for admins only. It is safe because the database login cannot read or change anything but curated data, not because the text is checked. Recorded in ADR-0011 and flagged for EA/IT security review. It can be turned off by leaving `EXPLORER_DB_PASSWORD` unset.
+- API keys never get SQL. Products and dashboards use the structured parameters only.
+- Chart colour: advance green stepped to `#6a9a2c` (light) and `#7ab034` (dark) so bars pass 3:1 contrast on the card (checked with a palette validator). The table below the chart carries the same numbers.
+- `scripts/vercel-env.ts` no longer pushes `ROLE_ADMIN_EMAILS` / `ROLE_VIEWER_EMAILS` unless run with `--with-role-lists`. Who is admin is set by a person in Vercel.
+- No new dependencies this session.
 
 ## Broken or risky right now
-- Admin app is still local only; the Vercel URL is a design preview, not the gateway.
+- **`ROLE_ADMIN_EMAILS` on Vercel was overwritten with the dummy placeholder** by an env push this session, before the script was fixed. If you had already put your Google email there, set it again in Vercel (Settings → Environment Variables), then redeploy.
 - Neon branch is named `production`: synthetic data only.
-- Keycloak realm changes need a container recreate.
+- The SQL console can keep the database busy for up to 5 s per call (admin-only, audited).
+- The explorer login can see table names in the Postgres catalog (no data). Revisit for production.
 
 ## Next steps (in order)
-1. You: connect Vercel (below), turn on Deployment Protection, set the env vars from docs/VERCEL.md (VITE_DEMO=1 until login works).
-2. Decide Neon Auth as the cloud login (roles list in our DB, Microsoft/Google sign-in) or another provider; then I wire it.
-3. Phase 3 (data API) as a third service. Note: "push" of data by products is ruled out by ADR-0005 (on-prem pulls; products never push in); changing that needs a new ADR.
-4. You, on your laptop with Neon: commands below; expect all tests to pass.
-
-## Connect Vercel (once)
-1. vercel.com/new, import `SutanSayyid/dmz-itg` (company-owned Vercel account, ADR-0007). Leave Root Directory as the repository root: vercel.json defines the services.
-2. Settings: turn on Deployment Protection; add the environment variables in docs/VERCEL.md.
-3. Deploy. This work is on `claude/affectionate-heisenberg-cotjiy`.
+1. You: set `ROLE_ADMIN_EMAILS` to your Google email in Vercel, redeploy, sign in at https://dmz-itg.vercel.app, and try Datasets → Explore.
+2. Confirm Phase 6b (publish pulled landing tables as datasets), then I build it.
+3. Phase 5 (overview counts, CSV export, CI, review pack).
 
 ## Commands to verify the current state
 ```bash
@@ -52,18 +59,19 @@ npm install && npm run setup:env -- --add-missing
 npm run infra:up && npm run db:migrate -- all && npm run db:migrate -- test && npm run db:app-users
 ```
 ```bash
-npm test
+IGW_DB_SOURCE=local npm test
 ```
 ```bash
 npm run lint && npm run build && npm run build:preview
 ```
 ```bash
-npm run dev
+IGW_DB_SOURCE=local npm run dev
 ```
-Docker databases instead of Neon: prefix with `IGW_DB_SOURCE=local`.
+Neon from a machine without port 5432: `npm run neon:setup`.
 
 ## Questions for a human
+- Is a raw SQL console acceptable in production at all, or only in test environments? (ADR-0011)
 - Confirm: is IT's on-prem Postgres only the landing zone for data pulled from cloud DBs?
-- Which identity provider will production use, and which for the Vercel test env?
+- Which identity provider will production use?
 - Are Vercel and Neon on the approved list, under company-owned accounts? (ADR-0007)
 - Who in IT owns DMZ placement and the penetration test?

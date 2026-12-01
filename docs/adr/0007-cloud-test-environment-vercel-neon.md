@@ -29,6 +29,9 @@ How this stays safe meanwhile:
 - Until a cloud IdP exists, the admin app is either not deployed to Vercel, or deployed only behind Vercel Deployment Protection with OIDC still required. The admin app is never deployed with login disabled or bypassed (CLAUDE.md: no bypass "for testing").
 - The data API needs no IdP (API keys), so it can be deployed to Vercel first.
 
+## Update 2026-12-01
+Instead of two Vercel projects, one project with Vercel Services (`web` at `/`, `api` at `/api/*`), which keeps UI and API on one origin (ADR-0008). Deployment Protection still required. Cloud login provider chosen: Neon Auth, pending a check that it can act as an OIDC issuer for us (it issues no group claims, so roles would come from a list in our database).
+
 ## Consequences
 - No real or production data may ever go to the Vercel/Neon environment. It is a test environment on the public internet.
 - The pilot still needs IT's DMZ, WAF, TLS and penetration test. Passing tests on Vercel is not evidence the DMZ deployment is secure.

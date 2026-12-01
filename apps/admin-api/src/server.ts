@@ -1,20 +1,31 @@
 /**
- * Local entry point: http://127.0.0.1:8001 (internal only, ADR-0002).
- * The admin UI dev server proxies /api here, so the browser sees one origin.
+ * Entry point.
+ * - Locally: http://127.0.0.1:8001 (internal only, ADR-0002). The admin UI dev
+ *   server proxies /api here, so the browser sees one origin (ADR-0008).
+ * - On Vercel (services, see vercel.json): Vercel detects this file, runs the
+ *   app as one function on Fluid compute and routes public /api/* here with the
+ *   path unchanged. Configuration comes from the project's environment
+ *   variables; with no valid OIDC issuer, loadConfig throws and the API fails
+ *   closed (every request errors) rather than running without login.
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { attachDatabasePool } from '@vercel/functions';
 import pg from 'pg';
 import { pgConfig } from '@igw/core';
 import { buildApp } from './app';
 import { loadConfig } from './config';
 import { createOidc } from './oidc';
 
+const onVercel = Boolean(process.env['VERCEL']);
+
 const envFile = path.resolve(import.meta.dirname, '../../../.env');
-if (existsSync(envFile)) process.loadEnvFile(envFile);
+if (!onVercel && existsSync(envFile)) process.loadEnvFile(envFile);
 
 const config = loadConfig();
 const pool = new pg.Pool({ ...pgConfig(config.dbUrl), max: 5, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 });
+// On Fluid compute, release idle connections before an instance is suspended (Neon + Vercel guidance).
+if (onVercel) attachDatabasePool(pool);
 const app = await buildApp({ config, pool, oidc: createOidc(config.oidc) });
 
 const shutdown = async () => {
@@ -25,4 +36,5 @@ const shutdown = async () => {
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
 
-await app.listen({ host: '127.0.0.1', port: config.port });
+// Vercel's examples call listen({ port }); locally we bind to loopback only.
+await app.listen(onVercel ? { port: config.port } : { host: '127.0.0.1', port: config.port });

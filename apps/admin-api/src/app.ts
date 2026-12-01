@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { writeAudit } from '@igw/core';
 import type { AdminConfig } from './config';
+import { requireRole, sendError } from './http';
 import type { OidcProvider } from './oidc';
+import { registerGatewayRoutes } from './routes/gateway';
 import {
   createSession,
   deleteSession,
@@ -14,9 +16,10 @@ import {
   randomToken,
   safeEqual,
   sha256,
-  type Role,
   type Session,
 } from './session';
+
+export { requireRole, sendError } from './http';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -46,9 +49,6 @@ export function sanitizeReturnTo(value: unknown): string {
   return /^\/(?![/\\])[\x21-\x7e]*$/.test(value) ? value : '/';
 }
 
-function sendError(reply: FastifyReply, request: FastifyRequest, status: number, code: string, message: string) {
-  return reply.code(status).send({ error: { code, message, request_id: request.id } });
-}
 
 /** Strip query strings from logged auth URLs: the callback carries the OIDC code and state. */
 function logUrl(url: string): string {
@@ -57,15 +57,6 @@ function logUrl(url: string): string {
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-/** Role check for a route. Admin implies viewer rights. */
-export function requireRole(...allowed: Role[]) {
-  return async (request: FastifyRequest, reply: FastifyReply) => {
-    const roles = request.session?.roles ?? [];
-    const ok = roles.some((r) => allowed.includes(r) || (r === 'admin' && allowed.includes('viewer')));
-    if (!ok) return sendError(reply, request, 403, 'forbidden', 'You do not have permission for this action.');
-  };
-}
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, pool, oidc } = deps;
@@ -273,6 +264,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       session: { idle_timeout_minutes: config.sessionIdleSeconds / 60 },
     });
   });
+
+  registerGatewayRoutes(app, { pool, pepper: config.pepper });
 
   deps.extraRoutes?.(app);
   return app;

@@ -12,3 +12,17 @@ export {
 } from './db/config';
 export { ensureAppLoginRole, GROUP_ROLES, type GroupRole } from './db/roles';
 export { writeAudit, type AuditEvent } from './audit';
+export {
+  EFFECTIVE_STATUS_SQL,
+  KEY_PATTERN,
+  MAX_LIVE_KEYS,
+  generateApiKey,
+  hashApiKey,
+  parsePepper,
+  randomBase62,
+  verifyApiKey,
+  type KeyEnv,
+  type NewKey,
+  type VerifiedKey,
+} from './keys';
+export * from './schemas';

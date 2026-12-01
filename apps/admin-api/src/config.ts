@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { databaseUrl, withCredentials } from '@igw/core';
+import { databaseUrl, parsePepper, withCredentials } from '@igw/core';
 
 /** DB login role for admin-api: member of igw_admin only (see scripts/db-app-users.ts). */
 export const ADMIN_DB_ROLE = 'igw_admin_app';
@@ -16,6 +16,8 @@ export interface AdminConfig {
   sessionMaxSeconds: number;
   trustProxy: boolean;
   dbUrl: string;
+  /** HMAC key for API key hashes (ADR-0004). Kept outside the database. */
+  pepper: Buffer;
 }
 
 const isLocalHost = (u: URL) => u.hostname === 'localhost' || u.hostname === '127.0.0.1';
@@ -32,6 +34,7 @@ const schema = z.object({
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(1).max(240).default(30),
   SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24).default(8),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
+  API_KEY_PEPPER: z.string().min(1, 'API_KEY_PEPPER is required'),
 });
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): AdminConfig {
@@ -64,6 +67,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     sessionIdleSeconds: e.SESSION_IDLE_MINUTES * 60,
     sessionMaxSeconds: e.SESSION_MAX_HOURS * 3600,
     trustProxy: e.TRUST_PROXY === 'true',
+    pepper: parsePepper(e.API_KEY_PEPPER),
     dbUrl: withCredentials(databaseUrl('gateway', 'pooled', env), ADMIN_DB_ROLE, e.ADMIN_API_DB_PASSWORD),
   };
 }

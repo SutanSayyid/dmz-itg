@@ -105,6 +105,43 @@ export async function login(h: AdminHarness, user: TestUser, returnTo?: string) 
   return { callback, callbackPathAndQuery, loginCookie, session: cookieValue(callback, SESSION_COOKIE) };
 }
 
+export interface Signed {
+  session: string;
+  csrf: string;
+  roles: string[];
+}
+
+/** Call admin-api as a signed-in user, with Origin and CSRF set like the real UI. */
+export function call(h: AdminHarness, s: Signed, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, body?: unknown) {
+  return h.app.inject({
+    method,
+    url,
+    cookies: { [SESSION_COOKIE]: s.session },
+    headers: method === 'GET' ? {} : { origin: ORIGIN, 'x-csrf-token': s.csrf },
+    ...(body === undefined ? {} : { payload: body as Record<string, unknown> }),
+  });
+}
+
+let counter = 0;
+/** Unique product name per test so tests never collide on the unique constraint. */
+export const uniqueName = (prefix: string) => `${prefix} ${Date.now().toString(36)}-${(counter++).toString(36)}`;
+
+export async function createProduct(h: AdminHarness, admin: Signed, environment: 'dev' | 'prod' = 'dev') {
+  const res = await call(h, admin, 'POST', '/api/products', {
+    name: uniqueName('Test product'),
+    owner_email: 'owner@example.test',
+    environment,
+  });
+  if (res.statusCode !== 201) throw new Error(`create product: ${res.statusCode} ${res.body}`);
+  return res.json<{ id: string; name: string }>();
+}
+
+export async function createKey(h: AdminHarness, admin: Signed, productId: string, body: Record<string, unknown> = {}) {
+  const res = await call(h, admin, 'POST', `/api/products/${productId}/keys`, body);
+  if (res.statusCode !== 201) throw new Error(`create key: ${res.statusCode} ${res.body}`);
+  return res.json<{ id: string; key: string; prefix: string; expires_at: string; status: string }>();
+}
+
 /** Sign in and return the session cookie and CSRF token. */
 export async function signedIn(h: AdminHarness, user: Exclude<TestUser, 'nobody1'>) {
   const { session } = await login(h, user);

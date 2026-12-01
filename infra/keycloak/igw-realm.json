@@ -1,0 +1,91 @@
+{
+  "realm": "igw",
+  "displayName": "Integration Gateway (local test IdP)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "groups": [
+    { "name": "igw-admins", "path": "/igw-admins" },
+    { "name": "igw-viewers", "path": "/igw-viewers" }
+  ],
+  "clients": [
+    {
+      "clientId": "igw-admin-api",
+      "name": "Integration Gateway admin",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "local-dev-only-not-a-real-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": ["http://localhost:8001/auth/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "claim.name": "groups",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "admin1",
+      "enabled": true,
+      "email": "admin1@example.test",
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "One",
+      "credentials": [{ "type": "password", "value": "admin1-test-pw", "temporary": false }],
+      "groups": ["/igw-admins"],
+      "requiredActions": []
+    },
+    {
+      "username": "viewer1",
+      "enabled": true,
+      "email": "viewer1@example.test",
+      "emailVerified": true,
+      "firstName": "Viewer",
+      "lastName": "One",
+      "credentials": [{ "type": "password", "value": "viewer1-test-pw", "temporary": false }],
+      "groups": ["/igw-viewers"],
+      "requiredActions": []
+    },
+    {
+      "username": "nobody1",
+      "enabled": true,
+      "email": "nobody1@example.test",
+      "emailVerified": true,
+      "firstName": "Nobody",
+      "lastName": "One",
+      "credentials": [{ "type": "password", "value": "nobody1-test-pw", "temporary": false }],
+      "groups": [],
+      "requiredActions": []
+    }
+  ]
+}

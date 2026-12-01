@@ -1,0 +1,76 @@
+# Local infrastructure for the Integration Gateway MVP.
+# Start:  npm run infra:up      Stop: npm run infra:down
+# Passwords come from .env (create it with `npm run setup:env`). Every port is
+# bound to 127.0.0.1 so nothing is reachable from other machines on your network.
+name: igw
+
+services:
+  gateway-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: igw_owner
+      POSTGRES_PASSWORD: ${GATEWAY_DB_PASSWORD:?run npm run setup:env first}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - gateway-data:/var/lib/postgresql/data
+      - ./postgres/create-test-db.sh:/docker-entrypoint-initdb.d/10-create-test-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U igw_owner -d gateway"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  landing-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: landing
+      POSTGRES_USER: landing_owner
+      POSTGRES_PASSWORD: ${LANDING_DB_PASSWORD:?run npm run setup:env first}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: [landing-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U landing_owner -d landing"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  product-a-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: product_a
+      POSTGRES_USER: product_a_owner
+      POSTGRES_PASSWORD: ${PRODUCT_A_DB_PASSWORD:?run npm run setup:env first}
+    ports: ["127.0.0.1:5434:5432"]
+    volumes: [product-a-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U product_a_owner -d product_a"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  keycloak:
+    # Stand-in for the company IdP (ADR-0003). Dev mode, in-memory DB: realm is
+    # re-imported from infra/keycloak on every start, so changes in the
+    # Keycloak console are lost on restart. Edit the JSON instead.
+    # Keycloak publishes the same image to quay.io and Docker Hub; Docker Hub is
+    # used here because some corporate proxies block quay.io.
+    image: keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--health-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: kcadmin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run npm run setup:env first}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+    healthcheck:
+      # The image has no curl/wget; use bash's /dev/tcp against the management port.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+volumes:
+  gateway-data:
+  landing-data:
+  product-a-data:

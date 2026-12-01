@@ -19,11 +19,17 @@ MVP, local only. Business owner: <name>. Builder: <name>. Backup builder: <name>
 - Never read or print the contents of .env. Use .env.example for names only.
 - Do not add a new dependency without saying why, checking it is actively maintained, and noting it in HANDOFF.md.
 
-## How to run (fill in once Phase 0 is done)
-- Start everything: `docker compose up -d` then `npm run dev`
-- Tests: `npm test`   Security tests only: `npm run test:security`
+## How to run
+- Needs: Node.js 22 LTS (see .nvmrc), Docker, Git.
+- First time: `npm install` then `npm run setup:env` (creates .env with random secrets; never overwrites)
+- Start infrastructure: `npm run infra:up` (3 Postgres + Keycloak, ports bound to 127.0.0.1). Stop: `npm run infra:down`
+- Database: `npm run db:migrate -- all`, `npm run db:migrate -- test`, `npm run db:seed`
+- Neon instead of Docker Postgres: docs/NEON_SETUP.md. Vercel/Neon constraints: docs/adr/0007.
+- Tests: `npm test` (needs TEST_GATEWAY_DB_URL; DB name must end in `_test`). Security tests only: `npm run test:security`
 - Lint and type check: `npm run lint && npm run typecheck`
-- Admin UI: http://localhost:5173   Admin API: http://localhost:8001   Data API: http://localhost:8000   Keycloak: http://localhost:8080
+- Apps (`npm run dev`): not yet, built from Phase 1.
+- Admin UI: http://localhost:5173   Admin API: http://localhost:8001   Data API: http://localhost:8000   Keycloak: http://localhost:8080 (realm `igw`; test users admin1/viewer1/nobody1, passwords `<user>-test-pw`)
+- Migrations: plain SQL in db/migrations/<db>/NNNN_name.sql, forward-only, never edit an applied file (the runner refuses).
 
 ## Folder map (target)
 - apps/admin-web: React admin UI
@@ -31,8 +37,9 @@ MVP, local only. Business owner: <name>. Builder: <name>. Backup builder: <name>
 - apps/data-api: public-facing read API (API key auth, scopes, rate limit)
 - apps/puller: scheduled job that pulls product DB tables into landing
 - packages/core: shared code (key hashing, scopes, audit writer, db access)
-- db/migrations: schema migrations
-- infra/docker-compose.yml: local Postgres x3, Keycloak
+- db/migrations/{gateway,landing,product_a}: schema migrations; db/seed: synthetic data
+- infra/docker-compose.yml: local Postgres x3, Keycloak (realm in infra/keycloak)
+- scripts/: setup-env, db-migrate, db-seed
 - tests/: unit and integration tests; tests/security/: one test per item in docs/SECURITY_TESTS.md
 
 ## Working style for this repo

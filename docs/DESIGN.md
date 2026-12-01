@@ -104,7 +104,7 @@ All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 8. Security controls (summary)
 - **Network (prod, owned by IT):** data-api behind WAF/reverse proxy in DMZ with TLS 1.2+; admin apps and gateway DB on internal network only; puller on-prem with outbound-only rules to approved product DB hosts.
-- **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at), `igw_puller` (SELECT connectors; INSERT/UPDATE connector_runs; write landing DB). No app uses a superuser.
+- **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, products (for rate limit and disabled check), curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at; no access to connectors or reading audit_events), `igw_puller` (SELECT connectors, products; INSERT/UPDATE connector_runs; INSERT audit_events; write landing DB). The three are NOLOGIN group roles created by migration; each environment creates its own LOGIN user per app as a member of exactly one of them, so no password is in the repo. No app uses a superuser.
 - **Audit integrity:** trigger raising an error on UPDATE/DELETE of audit_events; no role except the DB owner may alter it; prod: ship audit to IT's log platform.
 - **HTTP:** helmet security headers (CSP `default-src 'self'`, frame-ancestors none, HSTS in prod), CORS on admin-api restricted to ADMIN_ALLOWED_ORIGIN, no CORS on data-api (server-to-server), 1 MB body limit, 10 s timeout.
 - **Secrets:** .env locally, secret store in prod; pepper and encryption key rotated yearly or on suspicion (procedure in RUNBOOK).

@@ -22,6 +22,13 @@ The builder wants a shared, always-on test environment in addition to the laptop
 3. Deploy to Vercel per phase once there is something to deploy (from Phase 1), as two projects, with the changes in the table above.
 4. Write code so the same app runs in both: a `buildApp()` factory per API, a thin local server, and a thin Vercel entry; sessions and rate limits in Postgres.
 
+## Builder decision on the cloud IdP (2026-12-01)
+Ship early with plain Vercel; pick the cloud IdP later (Keycloak on a host, or the company IdP).
+How this stays safe meanwhile:
+- Phase 1 builds standard OIDC (Authorization Code + PKCE) against the local Keycloak. Any OIDC provider can be swapped in later through `OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` only, with no code change.
+- Until a cloud IdP exists, the admin app is either not deployed to Vercel, or deployed only behind Vercel Deployment Protection with OIDC still required. The admin app is never deployed with login disabled or bypassed (CLAUDE.md: no bypass "for testing").
+- The data API needs no IdP (API keys), so it can be deployed to Vercel first.
+
 ## Consequences
 - No real or production data may ever go to the Vercel/Neon environment. It is a test environment on the public internet.
 - The pilot still needs IT's DMZ, WAF, TLS and penetration test. Passing tests on Vercel is not evidence the DMZ deployment is secure.

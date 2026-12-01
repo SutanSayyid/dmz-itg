@@ -25,6 +25,7 @@ Phase 0 of docs/BUILD_PLAN.md (skeleton and local infrastructure), made ready fo
 - igw_data and igw_puller can SELECT products (rate limit and disabled check). DESIGN 8 updated to match. Please confirm.
 - Tests run only against a database whose name ends in `_test` (gateway_test), so they can never touch a real DB.
 - Keycloak image from Docker Hub (`keycloak/keycloak`) instead of quay.io: the build sandbox's proxy blocks quay.io; both are published by Keycloak.
+- A personal cloud environment `dmz-itg` was created for this repo (setup script: `npm ci`; unproven until a fresh session starts on it).
 - ADR-0007 (Proposed): Vercel + Neon as a cloud test env, with sessions and rate limits in Postgres, two Vercel projects (admin, data).
 
 ## Broken or risky right now
@@ -34,8 +35,8 @@ Phase 0 of docs/BUILD_PLAN.md (skeleton and local infrastructure), made ready fo
 
 ## Next steps (in order)
 1. You: run the "Test it yourself" checks for Phase 0 (commands below).
-2. You: create the Neon project per docs/NEON_SETUP.md and run the migrations and tests against it.
-3. Decide the IdP for the cloud test env (ADR-0007 open point) before Phase 1 goes to Vercel.
+2. You: create the Neon project per docs/NEON_SETUP.md and run the migrations and tests against it. (Claude could not do it: this session cannot be given a Neon API key, and GitHub push is also blocked until the Claude GitHub App has access to the repo.)
+3. Cloud IdP: decided to ship early on plain Vercel and choose the IdP later (ADR-0007). Data API can go to Vercel first; admin app only behind Vercel Deployment Protection with OIDC still on, never with login bypassed.
 4. Phase 1 prompt from docs/BUILD_PLAN.md (plus: sessions stored in Postgres, per ADR-0007).
 
 ## Commands to verify the current state

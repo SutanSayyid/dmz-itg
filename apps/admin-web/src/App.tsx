@@ -1,148 +1,129 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { fetchMe, goToLogin, logout, type Me } from './api';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppShell, Centered } from '@/components/shell';
+import { Button } from '@/components/ui/button';
+import { type GatewayApi, type Me, type Role, goToLogin } from '@/lib/api';
+import { AppContext } from '@/lib/app-context';
+import { useRoute } from '@/lib/router';
+import { useTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import { AuditPage } from '@/pages/audit';
+import { DatasetsPage } from '@/pages/datasets';
+import { OverviewPage } from '@/pages/overview';
+import { ProductPage } from '@/pages/product';
+import { ProductsPage } from '@/pages/products';
 
-/** Pages that work without a session. */
-const PUBLIC_PATHS = new Set(['/no-access', '/signed-out']);
+type DemoControls = { setRole(r: Role): void; role: Role };
 
-const NAV = [
-  { path: '/', label: 'Overview' },
-  { path: '/products', label: 'Products' },
-  { path: '/audit', label: 'Audit log' },
-] as const;
-
-function usePath(): [string, (to: string) => void] {
-  const [path, setPath] = useState(window.location.pathname);
-  useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-  const navigate = (to: string) => {
-    window.history.pushState(null, '', to);
-    setPath(to);
-  };
-  return [path, navigate];
-}
-
-export function App() {
-  const [path, navigate] = usePath();
+export function App({ api }: { api: GatewayApi }) {
+  useTheme();
+  const [route, navigate] = useRoute();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const [error, setError] = useState(false);
-  const isPublic = PUBLIC_PATHS.has(path);
+  const [failed, setFailed] = useState(false);
+  const [roleTick, setRoleTick] = useState(0);
+  const isPublic = route.name === 'no-access' || route.name === 'signed-out';
 
   useEffect(() => {
     if (isPublic) return;
-    fetchMe()
-      .then((m) => (m ? setMe(m) : goToLogin()))
-      .catch(() => setError(true));
-  }, [isPublic]);
+    api.me().then(
+      (m) => (m ? setMe(m) : goToLogin()),
+      () => setFailed(true),
+    );
+  }, [api, isPublic, roleTick]);
 
-  if (path === '/no-access') return <NoAccess />;
-  if (path === '/signed-out') return <SignedOut />;
-  if (error) return <Centered title="The admin service is not responding">Try again in a moment.</Centered>;
-  if (!me) return <Centered title="Signing you in…" />;
+  const ctx = useMemo(() => (me ? { api, me, isAdmin: me.roles.includes('admin'), navigate } : null), [api, me, navigate]);
 
-  const isAdmin = me.roles.includes('admin');
-  return (
-    <div className="shell">
-      <header className="topbar">
-        <span className="brand">Integration Gateway</span>
-        <nav aria-label="Main">
-          {NAV.map((item) => (
-            <a
-              key={item.path}
-              href={item.path}
-              aria-current={path === item.path ? 'page' : undefined}
-              onClick={(e: MouseEvent) => {
-                e.preventDefault();
-                navigate(item.path);
-              }}
-            >
-              {item.label}
-            </a>
-          ))}
-        </nav>
-        <div className="who">
-          <span>{me.user.username}</span>
-          <span className={isAdmin ? 'role role-admin' : 'role'}>{isAdmin ? 'Admin' : 'Viewer (read-only)'}</span>
-          <button type="button" onClick={() => void logout(me.csrf_token)}>
-            Log out
-          </button>
-        </div>
-      </header>
-      <main>
-        <Page path={path} isAdmin={isAdmin} />
-      </main>
-    </div>
-  );
-}
-
-function Page({ path, isAdmin }: { path: string; isAdmin: boolean }) {
-  switch (path) {
-    case '/':
-      return (
-        <Section title="Overview">
-          <Empty>
-            Data API status, key expiry warnings and puller runs will appear here (Phase 5).
-          </Empty>
-        </Section>
-      );
-    case '/products':
-      return (
-        <Section title="Products">
-          <Empty>
-            No products yet. {isAdmin ? 'Registering products and issuing API keys arrives in Phase 2.' : 'Admins will register products here.'}
-          </Empty>
-        </Section>
-      );
-    case '/audit':
-      return (
-        <Section title="Audit log">
-          <Empty>Every admin action and data API call will be listed here, with filters and CSV export (Phase 5).</Empty>
-        </Section>
-      );
-    default:
-      return (
-        <Section title="Page not found">
-          <Empty>Use the menu above.</Empty>
-        </Section>
-      );
+  if (route.name === 'no-access') {
+    return (
+      <Centered title="No access">
+        <p>
+          Your account signed in, but it is not in the <span className="font-mono text-ink">igw-admins</span> or{' '}
+          <span className="font-mono text-ink">igw-viewers</span> group.
+        </p>
+        <p>
+          Ask the gateway owner to add you, then <a className="text-ink underline" href="/api/auth/sso-logout">sign out of company login</a> and sign in again.
+        </p>
+      </Centered>
+    );
   }
-}
+  if (route.name === 'signed-out') {
+    return (
+      <Centered title="You are signed out">
+        <p>Your gateway session and your company login session have both ended.</p>
+        <Button variant="advance" className="w-fit" onClick={() => (window.location.href = '/')}>
+          Sign in again
+        </Button>
+      </Centered>
+    );
+  }
+  if (failed) return <Centered title="The admin service is not responding">Try again in a moment.</Centered>;
+  if (!ctx) return <Centered title="Signing you in" />;
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+  // Build-time flag, so the real bundle drops the banner entirely.
+  const demo = import.meta.env.VITE_DEMO === '1' && api.demo ? (api as GatewayApi & DemoControls) : null;
+  const banner = demo ? (
+    <DemoBanner
+      role={demo.role}
+      onRole={(r) => {
+        demo.setRole(r);
+        setRoleTick((t) => t + 1);
+      }}
+    />
+  ) : undefined;
+
+  let page: ReactNode;
+  switch (route.name) {
+    case 'overview':
+      page = <OverviewPage />;
+      break;
+    case 'products':
+      page = <ProductsPage />;
+      break;
+    case 'product':
+      page = <ProductPage key={route.id} id={route.id} tab={route.tab} />;
+      break;
+    case 'datasets':
+      page = <DatasetsPage />;
+      break;
+    case 'audit':
+      page = <AuditPage />;
+      break;
+    default:
+      page = <p className="text-muted">This page does not exist. Use the menu.</p>;
+  }
+
   return (
-    <section>
-      <h1>{title}</h1>
-      {children}
-    </section>
+    <AppContext.Provider value={ctx}>
+      <AppShell route={route} banner={banner}>
+        {page}
+      </AppShell>
+    </AppContext.Provider>
   );
 }
 
-const Empty = ({ children }: { children: ReactNode }) => <p className="empty">{children}</p>;
-
-function Centered({ title, children }: { title: string; children?: ReactNode }) {
+/** Shown only in the design preview build. */
+function DemoBanner({ role, onRole }: { role: Role; onRole: (r: Role) => void }) {
   return (
-    <div className="centered">
-      <h1>{title}</h1>
-      {children && <p>{children}</p>}
+    <div className="glass sticky top-0 z-40 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b px-4 py-2 text-[13px] text-ink">
+      <span>
+        <span className="font-medium">Design preview.</span> <span className="text-muted">Sample data in your browser, not connected to a gateway. Keys shown here work nowhere.</span>
+      </span>
+      <span className="inline-flex items-center gap-2">
+        <span className="text-muted">View as</span>
+        <span role="radiogroup" aria-label="View as" className="inline-flex rounded-sm border border-line p-0.5">
+          {(['admin', 'viewer'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              role="radio"
+              aria-checked={role === r}
+              onClick={() => onRole(r)}
+              className={cn('h-7 rounded-xs px-2 text-[12px] transition-colors', role === r ? 'bg-advance-tint font-medium text-on-tint' : 'text-muted hover:text-ink')}
+            >
+              {r === 'admin' ? 'Admin' : 'Viewer'}
+            </button>
+          ))}
+        </span>
+      </span>
     </div>
-  );
-}
-
-function NoAccess() {
-  return (
-    <Centered title="No access">
-      Your account signed in, but it is not in the <code>igw-admins</code> or <code>igw-viewers</code> group. Ask the
-      gateway owner to add you, then <a href="/api/auth/sso-logout">sign out of company login</a> and sign in again.
-    </Centered>
-  );
-}
-
-function SignedOut() {
-  return (
-    <Centered title="You are signed out">
-      <a href="/">Sign in again</a>
-    </Centered>
   );
 }

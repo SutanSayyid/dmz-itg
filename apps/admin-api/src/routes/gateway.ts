@@ -396,10 +396,11 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: { pool: Pool; 
     if (productId !== undefined && !UUID.test(productId)) return sendError(reply, request, 400, 'invalid', 'Invalid product id.');
     const limit = Math.min(Math.max(Number(request.query.limit) || 200, 1), 500);
     const { rows } = await pool.query<Row>(
-      `SELECT id::text, at, actor_type, actor_id, action, target_type, target_id, host(ip) AS ip, details
-         FROM audit_events
-        WHERE $1::text IS NULL OR details->>'product_id' = $1::text
-        ORDER BY id DESC LIMIT $2`,
+      // Order by the numeric column (a.id): the selected id is text, and text order puts "999" after "1000".
+      `SELECT a.id::text AS id, a.at, a.actor_type, a.actor_id, a.action, a.target_type, a.target_id, host(a.ip) AS ip, a.details
+         FROM audit_events a
+        WHERE $1::text IS NULL OR a.details->>'product_id' = $1::text
+        ORDER BY a.id DESC LIMIT $2`,
       [productId ?? null, limit],
     );
     return rows;
@@ -418,8 +419,8 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: { pool: Pool; 
           ORDER BY k.expires_at LIMIT 20`,
       ),
       pool.query(
-        `SELECT id::text, at, actor_type, actor_id, action, target_type, target_id, host(ip) AS ip, details
-           FROM audit_events ORDER BY id DESC LIMIT 8`,
+        `SELECT a.id::text AS id, a.at, a.actor_type, a.actor_id, a.action, a.target_type, a.target_id, host(a.ip) AS ip, a.details
+           FROM audit_events a ORDER BY a.id DESC LIMIT 8`,
       ),
     ]);
     return { ...counts.rows[0], expiring_soon: expiring.rows, recent: recent.rows };

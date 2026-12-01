@@ -77,7 +77,7 @@ All paths below are prefixed with `/api`. `/health`; `/auth/login`, `/auth/callb
 `/products/{id}/keys` (GET, POST), `/keys/{id}/rotate` (POST), `/keys/{id}/revoke` (POST);
 `/products/{id}/scopes` (GET, PUT);
 `/products/{id}/connector` (GET, PUT), `/connectors/{id}/run` (POST), `/connectors/{id}/runs` (GET);
-`/audit` (GET, filters), `/audit.csv` (GET); `/overview` (GET).
+`/datasets` (GET); `/audit` (GET, `product_id`, `limit`), `/audit.csv` (GET, Phase 5); `/overview` (GET).
 All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 6. API key design (ADR-0004)

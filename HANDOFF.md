@@ -1,70 +1,69 @@
 # Handoff   2026-12-01   by builder (+ Claude)
 
 ## Goal of this session
-Phase 0, Neon wiring, then Phase 1 (admin login and roles).
+Phase 2 (products, API keys, scopes) plus a redesign of the admin UI to docs/standards/GLOBAL-DESIGN.md with shadcn components and a glass treatment, and a version viewable on Vercel.
 
 ## Done
-- Phase 0: monorepo, TypeScript strict, ESLint, Vitest, docker compose (3x Postgres + Keycloak), gateway schema with append-only audit log and NOLOGIN roles, synthetic product_a seed, migration runner.
-- Neon: project `ancient-haze-86663028` (Singapore, Postgres 18), branch `production`, databases gateway / gateway_test / landing / product_a. packages/core/src/db/config.ts derives each DB from DATABASE_URL (pooled) / DATABASE_URL_UNPOOLED (direct), pins sslmode=verify-full and enables channel binding.
-- Phase 1, admin-api (apps/admin-api):
-  - OIDC Authorization Code + PKCE (S256) with state and nonce, via openid-client. Single-use login states in Postgres (10 min).
-  - Server-side sessions in Postgres (migration 0002): cookie value stored only as SHA-256; 30 min idle timeout, 8 h absolute; HttpOnly, SameSite=Strict, Secure + `__Host-` prefix when served over https.
-  - Roles from IdP groups: igw-admins -> admin, igw-viewers -> viewer; missing/malformed claim -> no access, no session, audited `auth.login_denied`.
-  - Deny by default: every route needs a session unless marked public (health, login, callback, sso-logout). `requireRole()` for role checks.
-  - CSRF: state-changing requests need Origin = ADMIN_ALLOWED_ORIGIN and the session's CSRF token (constant-time compare).
-  - helmet headers (CSP default-src 'self', frame-ancestors 'none', no-referrer, HSTS only over https), Cache-Control no-store, 1 MB body limit, 10 s timeouts, uniform errors with request_id, logs redact cookies/CSRF/auth headers and strip the OIDC callback query.
-  - Audit events: auth.login, auth.logout, auth.login_denied, auth.login_failed.
-  - Connects as its own DB login `igw_admin_app` (member of igw_admin only), created by `npm run db:app-users`.
-- Phase 1, admin-web (apps/admin-web): React + Vite. Redirects to login when signed out, shell with Overview / Products / Audit log (empty states naming the phase that fills them), role badge, Log out (ends our session and the IdP session), No access and Signed out pages.
-- Same origin for UI and API (ADR-0008): Vite proxies /api; no CORS.
-- Tests: 71 passing on Docker Postgres. New: S10 (redirect, PKCE, tampered/replayed/cross-flow callbacks refused, no open redirect), S11, S12, S13, S14, headers/errors/log redaction, S23 extended to sessions. Tests use a real Keycloak login. Mutation check: removing the Origin check, the idle check, or deny-by-default each made the matching test fail.
-- Browser end-to-end (real Chromium + Keycloak): admin1 and viewer1 sign in and see the right role; nobody1 lands on No access and gets 401 from /api/me; the session cookie is invisible to page JavaScript; logout ends both our session (401 afterwards) and the Keycloak session (password asked again).
+- Phase 0, Neon wiring, Phase 1: see git history (`git log`). Unchanged this session.
+- Phase 2 backend (apps/admin-api/src/routes/gateway.ts, packages/core/src/keys.ts):
+  - Products: list, read, register, edit (owner, description, rate limit, disable). Name unique; environment fixed.
+  - API keys exactly per ADR-0004: `igw_<env>_<keyId>_<secret>`, uniform base62, stored as HMAC-SHA256(pepper). Full key returned once, by create or rotate only.
+  - At most 2 live keys per product, enforced under a row lock (two simultaneous creates cannot both pass).
+  - Rotate: old key becomes "rotating" until min(own expiry, now + grace 1 h to 7 d); new key shown once.
+  - Revoke: needs the typed prefix and a reason.
+  - Scopes from the dataset allowlist only (migration 0003 seeds sales_summary and regional_targets; a DB trigger refuses any other scope even from the owner).
+  - Every write is admin-only, in a transaction with its audit event. Reads: datasets, audit (per product), overview.
+  - `verifyApiKey()` in core, ready for the data API (Phase 3): one null for every failure, constant-time compare, no cache.
+- Tests: 90+ passing. New: S1, S2 (behaviour), S3-S6 (via verifyApiKey), S12 (real routes), S17 (now also checks numeric ordering across an id digit boundary), scope allowlist, input validation. Mutation-checked: removing the key cap, revocation in verify, or admin-only writes each fails the matching test.
+- UI redesign (apps/admin-web, ADR-0009): Tailwind 4 + shadcn-style components on Radix, GLOBAL-DESIGN tokens in light and dark, Inter + IBM Plex Mono, glass surfaces without resting shadows. Sidebar layout like the reference. Screens: Overview (stat tiles, expiring keys, recent activity), Products (search, frozen header, 10/20/50 paging), Product (environment spine, key-lifetime chart, Keys / Datasets / Activity tabs), Datasets, Audit log (filters). Dialogs: register, generate, show-once key tag (cannot close until "I have stored this key safely"), rotate, typed-prefix revoke, edit. Viewers see no action buttons.
+- Design preview for Vercel: `npm run build:preview` builds the same UI with in-browser sample data and no backend. vercel.json deploys only that, with strict security headers and noindex. The real build was checked to contain no preview code.
+- Browser end-to-end on the real app (Keycloak + local Postgres): admin registers a product, grants a dataset, generates a key (Done locked until ticked; key gone after Done and after reload), revokes it; activity lists all four events; viewer sees no action buttons and a forged POST gets 403.
 
 ## Not done / in progress
-- Not run against Neon: the build sandbox cannot open TCP connections to Postgres. On your laptop run the Neon commands below (migration 0002 and db:app-users are new).
-- Not deployed to Vercel. Needs: a Vercel entry for admin-api (`buildApp` is ready for it), `attachDatabasePool` from @vercel/functions, and a cloud IdP (ADR-0007: admin app only behind Vercel Deployment Protection with OIDC on until then).
-- .env.example still blocked by the `Read(./.env.*)` deny rule; missing names: GATEWAY_DB_PASSWORD, LANDING_DB_PASSWORD, PRODUCT_A_DB_PASSWORD, KEYCLOAK_ADMIN_PASSWORD, TEST_GATEWAY_DB_URL, DATABASE_URL, DATABASE_URL_UNPOOLED, IGW_DB_SOURCE, ADMIN_API_DB_PASSWORD, and optional ADMIN_API_PORT, ADMIN_GROUP, VIEWER_GROUP, SESSION_IDLE_MINUTES, SESSION_MAX_HOURS, TRUST_PROXY. SESSION_SECRET is no longer used (sessions are random ids checked against the DB).
-- S12's "viewer POST to create a key returns 403" uses a test-only admin route until Phase 2 adds the real one.
+- **Vercel not connected yet**: needs you to import the GitHub repo once (steps below). I have no Vercel access from here.
+- Not run against Neon from here (no TCP to Postgres in the sandbox). On your laptop: migrations 0002 and 0003, then `db:app-users`, then tests.
+- .env.example still blocked by the `Read(./.env.*)` deny rule (missing names listed in the previous handoff in git history, plus nothing new this session).
+- Phase 3 (data API) not started.
 
 ## Decisions made (and why)
-- Phase 1 dependencies, all pinned exactly, each released at least two weeks before use (supply-chain caution, T11), 0 npm audit findings:
-  fastify 5.12.8 (DESIGN stack), @fastify/helmet 13.2.0 (security headers), @fastify/cookie 11.1.5 (cookie parsing), openid-client 6.9.0 (DESIGN stack; certified OIDC client), zod 4.6.7 (config validation), react / react-dom 19.3.1, vite 8.3.8, @vitejs/plugin-react 6.3.0, @types/react 19.3.0, @types/react-dom 19.3.0. No session-store or CORS library: sessions are ~80 lines on Postgres, CORS is not needed.
-- Earlier: pg, tsx, typescript 6.0.3, eslint, typescript-eslint, vitest, @neon/config 1.14.11, @neon/env 2.1.14 (from `neon init`, unused by our code so far).
-- Login-state cookie is SameSite=Lax (the IdP redirect back is cross-site in production); the session cookie is Strict and is set on a page that refreshes to the app, so the first same-origin request carries it.
-- `upgrade-insecure-requests` CSP only over https: on http://localhost it would break the post-login redirect.
-- Roles are fixed at login; group changes in the IdP take effect at the next sign-in (max 8 h).
-- Driver `pg`; direct URL for migrations/tests, pooled for apps. Tests use a separate DB login (igw_admin_test) so a test run never changes the dev app's password.
-- igw_data / igw_puller can SELECT products (DESIGN 8 updated). Please confirm.
+- ADR-0009: UI stack and design preview. Inline styles allowed in the UI's CSP (Radix scroll lock injects a style element); scripts stay 'self' only.
+- Fonts: Inter for all UI text (reference picture and video), IBM Plex Mono for keys, codes, dates and numbers (GLOBAL-DESIGN numeric rule). GLOBAL-DESIGN's IBM Plex Sans body font was replaced by Inter on the builder's instruction.
+- Glass kept within GLOBAL-DESIGN: hairline + light edge, shadows only on floating layers, tints only for environment ownership.
+- Green (advance) is the one forward action per screen (Register product, Generate key, Rotate, Done); indigo (commit) saves inside a card (Save access, Save changes); red for revoke.
+- Audit query bug fixed: ordering by a text id put "999" after "1000". Queries now order by the numeric column.
 
 ## Broken or risky right now
-- With Neon URLs in .env, everything targets Neon by default; in a sandbox without Postgres network access use `IGW_DB_SOURCE=local`.
-- Keycloak realm changes need a container recreate (compose file explains).
-- api_keys CHECK allows at most 90 days from created_at; Phase 2 rotation must set old-key expiry to min(current expiry, now + grace).
-- Neon branch is named `production`: still a test environment, synthetic data only.
+- Admin app is still local only; the Vercel URL is a design preview, not the gateway.
+- Neon branch is named `production`: synthetic data only.
+- Keycloak realm changes need a container recreate.
 
 ## Next steps (in order)
-1. You, on your laptop with Neon: the commands below; expect 71 tests to pass.
-2. You: try it in the browser (`npm run dev`, open http://localhost:5173, sign in as admin1 / viewer1 / nobody1).
-3. You: confirm Phase 1. Then Phase 2 (products, keys, scopes) from docs/BUILD_PLAN.md.
+1. You: connect Vercel (below) and look at the preview.
+2. You, on your laptop with Neon: commands below; expect all tests to pass.
+3. You: confirm Phase 2. Then Phase 3 (data API) from docs/BUILD_PLAN.md.
+
+## Connect Vercel (once)
+1. vercel.com/new, import `SutanSayyid/dmz-itg` (company-owned Vercel account, ADR-0007).
+2. Leave Root Directory as the repository root; vercel.json sets install, build and output. No environment variables are needed: the preview has no backend and no secrets.
+3. Deploy. Every push to a branch then gets its own preview URL; this work is on `claude/affectionate-heisenberg-cotjiy`.
 
 ## Commands to verify the current state
-Laptop with Neon (once: `neon login`, `neon env pull`, `npm run setup:env -- --add-missing`):
 ```bash
-npm run infra:up
+npm install && npm run setup:env -- --add-missing
 ```
 ```bash
-npm run db:migrate -- all && npm run db:migrate -- test && npm run db:seed && npm run db:app-users
+npm run infra:up && npm run db:migrate -- all && npm run db:migrate -- test && npm run db:app-users
 ```
 ```bash
 npm test
 ```
 ```bash
+npm run lint && npm run build && npm run build:preview
+```
+```bash
 npm run dev
 ```
-Docker databases instead: prefix each command with `IGW_DB_SOURCE=local`.
-```bash
-npm run lint && npm run build
-```
+Docker databases instead of Neon: prefix with `IGW_DB_SOURCE=local`.
 
 ## Questions for a human
 - Confirm: is IT's on-prem Postgres only the landing zone for data pulled from cloud DBs?

@@ -51,6 +51,12 @@ describe('S12 viewer cannot write; S17 actions are audited; scopes are allowlist
   });
 
   it('S17: product create/update, key create/rotate/revoke and scope changes are audited with the actor', async () => {
+    // Make this product's events straddle a power of ten (e.g. ids 99998 -> 100003), so
+    // newest-first ordering is checked numerically, not as text ("99999" > "100000" as text).
+    await h.owner.query(
+      `SELECT setval(pg_get_serial_sequence('audit_events', 'id'),
+                     power(10, ceil(log(greatest((SELECT last_value FROM audit_events_id_seq), 10) + 3)))::bigint - 3)`,
+    );
     const p = await createProduct(h, admin);
     await call(h, admin, 'PATCH', `/api/products/${p.id}`, { rate_limit_per_min: 120, description: 'Nightly sync' });
     const k = await createKey(h, admin, p.id);

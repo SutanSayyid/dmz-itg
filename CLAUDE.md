@@ -28,6 +28,7 @@ MVP, local only. Business owner: <name>. Builder: <name>. Backup builder: <name>
 - Tests: `npm test` (needs Keycloak running; test DB name must end in `_test`). Security tests only: `npm run test:security`
 - Build: `npm run build` (type-checks node + web code, then bundles admin-web). Lint and type check: `npm run lint && npm run typecheck`
 - Apps: `npm run dev` starts admin-api and admin-web together.
+- Design preview (what Vercel deploys, sample data, no backend): `npm run build:preview` (ADR-0009). UI follows docs/standards/GLOBAL-DESIGN.md; components live in apps/admin-web/src/components/ui.
 - Admin UI: http://localhost:5173 (admin-api is reached through it at /api, ADR-0008; it listens on 127.0.0.1:8001)   Data API: http://localhost:8000 (Phase 3)   Keycloak: http://localhost:8080 (realm `igw`; test users admin1/viewer1/nobody1, passwords `<user>-test-pw`)
 - Migrations: plain SQL in db/migrations/<db>/NNNN_name.sql, forward-only, never edit an applied file (the runner refuses).
 

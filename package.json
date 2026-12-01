@@ -18,6 +18,7 @@
     "db:seed": "tsx scripts/db-seed.ts",
     "db:app-users": "tsx scripts/db-app-users.ts",
     "build": "npm run typecheck && npm run build -w @igw/admin-web",
+    "build:preview": "VITE_DEMO=1 npm run build -w @igw/admin-web",
     "test": "vitest run",
     "test:security": "vitest run tests/security",
     "test:watch": "vitest",

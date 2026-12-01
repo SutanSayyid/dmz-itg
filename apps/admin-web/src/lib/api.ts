@@ -1,0 +1,122 @@
+import type {
+  ApiErrorBody,
+  ApiKeyMeta,
+  AuditEventView,
+  Dataset,
+  KeyCreate,
+  KeyRevoke,
+  KeyRotate,
+  NewApiKey,
+  Overview,
+  Product,
+  ProductCreate,
+  ProductUpdate,
+} from '@igw/core/schemas';
+
+export type Role = 'admin' | 'viewer';
+
+export interface Me {
+  user: { username: string; email: string | null };
+  roles: Role[];
+  csrf_token: string;
+  session: { idle_timeout_minutes: number };
+}
+
+export interface ScopeGrant {
+  scope: string;
+  granted_by: string;
+  granted_at: string;
+}
+
+/** Everything the screens need. Two implementations: the real API, and the design preview. */
+export interface GatewayApi {
+  readonly demo: boolean;
+  me(): Promise<Me | null>;
+  logout(): Promise<void>;
+  overview(): Promise<Overview>;
+  products(): Promise<Product[]>;
+  product(id: string): Promise<Product>;
+  createProduct(body: ProductCreate): Promise<Product>;
+  updateProduct(id: string, body: ProductUpdate): Promise<Product>;
+  keys(productId: string): Promise<ApiKeyMeta[]>;
+  createKey(productId: string, body: KeyCreate): Promise<NewApiKey>;
+  rotateKey(keyId: string, body: KeyRotate): Promise<NewApiKey>;
+  revokeKey(keyId: string, body: KeyRevoke): Promise<ApiKeyMeta>;
+  scopes(productId: string): Promise<ScopeGrant[]>;
+  setScopes(productId: string, scopes: string[]): Promise<ScopeGrant[]>;
+  datasets(): Promise<Dataset[]>;
+  audit(productId?: string): Promise<AuditEventView[]>;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly fields: Record<string, string> = {},
+  ) {
+    super(message);
+  }
+}
+
+/** Full-page navigation to the IdP; comes back to the current page. */
+export function goToLogin(): void {
+  const here = window.location.pathname + window.location.search;
+  window.location.assign(`/api/auth/login?return_to=${encodeURIComponent(here)}`);
+}
+
+/** The real admin-api, same origin under /api (ADR-0008). */
+export function createHttpApi(): GatewayApi {
+  let csrf = '';
+
+  async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(method !== 'GET' ? { 'x-csrf-token': csrf } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    if (res.status === 401) {
+      goToLogin();
+      throw new ApiError(401, 'unauthenticated', 'Signing you in again');
+    }
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as ApiErrorBody | null;
+      throw new ApiError(res.status, err?.error.code ?? 'error', err?.error.message ?? 'Something went wrong', err?.error.fields);
+    }
+    return (await res.json()) as T;
+  }
+
+  return {
+    demo: false,
+    async me() {
+      const res = await fetch('/api/me', { headers: { accept: 'application/json' } });
+      if (res.status === 401) return null;
+      if (!res.ok) throw new ApiError(res.status, 'error', 'The admin service is not responding');
+      const me = (await res.json()) as Me;
+      csrf = me.csrf_token;
+      return me;
+    },
+    async logout() {
+      const { logout_url } = await request<{ logout_url: string }>('POST', '/api/auth/logout');
+      window.location.assign(logout_url);
+    },
+    overview: () => request('GET', '/api/overview'),
+    products: () => request('GET', '/api/products'),
+    product: (id) => request('GET', `/api/products/${encodeURIComponent(id)}`),
+    createProduct: (body) => request('POST', '/api/products', body),
+    updateProduct: (id, body) => request('PATCH', `/api/products/${encodeURIComponent(id)}`, body),
+    keys: (productId) => request('GET', `/api/products/${encodeURIComponent(productId)}/keys`),
+    createKey: (productId, body) => request('POST', `/api/products/${encodeURIComponent(productId)}/keys`, body),
+    rotateKey: (keyId, body) => request('POST', `/api/keys/${encodeURIComponent(keyId)}/rotate`, body),
+    revokeKey: (keyId, body) => request('POST', `/api/keys/${encodeURIComponent(keyId)}/revoke`, body),
+    scopes: (productId) => request('GET', `/api/products/${encodeURIComponent(productId)}/scopes`),
+    setScopes: (productId, scopes) => request('PUT', `/api/products/${encodeURIComponent(productId)}/scopes`, { scopes }),
+    datasets: () => request('GET', '/api/datasets'),
+    audit: (productId) =>
+      request('GET', productId ? `/api/audit?product_id=${encodeURIComponent(productId)}&limit=500` : '/api/audit?limit=500'),
+  };
+}

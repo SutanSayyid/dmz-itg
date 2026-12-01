@@ -1,0 +1,220 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tokens from docs/standards GLOBAL-DESIGN.md. Semantic names stay the same
+ * in both modes; only values change. Every colour is a state or an ownership:
+ *   advance (green)  the one action that moves work forward on a screen
+ *   commit (indigo)  saving inside a card, and the dev-environment owner
+ *   sales (rose)     the prod-environment owner
+ *   amber / emerald / red  waiting / live / refused
+ */
+:root {
+  --page: #f7f8fa;
+  --card: #ffffff;
+  --hover: #f8fafc;
+  --ink: #0f1729;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --chart-grid: #eef2f7;
+
+  --advance: #8dc63f;
+  --advance-hover: #7ab034;
+  --on-advance: #062c12;
+  --on-tint: #3f6212;
+  --advance-tint: #eef6e1;
+  --commit: #4f46e5;
+  --commit-hover: #4338ca;
+  --on-commit: #ffffff;
+  --sales: #e11d48;
+  --on-sales: #ffffff;
+  --amber: #d97706;
+  --on-amber: #000000;
+  --emerald: #059669;
+  --on-emerald: #000000;
+  --red: #dc2626;
+  --on-red: #ffffff;
+
+  /* Glass: translucent surfaces with a 1px hairline and a 1px top light edge. No resting shadows. */
+  --glass: rgb(255 255 255 / 0.68);
+  --glass-strong: rgb(255 255 255 / 0.86);
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --ground-line: rgb(15 23 41 / 0.035);
+  --scrim: rgb(15 23 41 / 0.32);
+  --tooltip: #0f1729;
+}
+
+.dark {
+  --page: #0b0f1a;
+  --card: #141a29;
+  --hover: #1c2436;
+  --ink: #e8ecf3;
+  --muted: #94a3b8;
+  --line: #2a3346;
+  --chart-grid: #232c40;
+
+  --on-tint: #a5d84f;
+  --advance-tint: #1e2a12;
+  --commit: #6366f1;
+  --commit-hover: #4f46e5;
+  --sales: #f43f5e;
+  --on-sales: #000000;
+  --amber: #f59e0b;
+  --emerald: #10b981;
+  --red: #ef4444;
+  --on-red: #000000;
+
+  --glass: rgb(20 26 41 / 0.6);
+  --glass-strong: rgb(20 26 41 / 0.86);
+  --glass-edge: rgb(255 255 255 / 0.06);
+  --ground-line: rgb(232 236 243 / 0.035);
+  --scrim: rgb(0 0 0 / 0.55);
+  --tooltip: #e8ecf3;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-hover: var(--hover);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-chart-grid: var(--chart-grid);
+  --color-advance: var(--advance);
+  --color-advance-hover: var(--advance-hover);
+  --color-on-advance: var(--on-advance);
+  --color-on-tint: var(--on-tint);
+  --color-advance-tint: var(--advance-tint);
+  --color-commit: var(--commit);
+  --color-commit-hover: var(--commit-hover);
+  --color-on-commit: var(--on-commit);
+  --color-sales: var(--sales);
+  --color-on-sales: var(--on-sales);
+  --color-amber: var(--amber);
+  --color-on-amber: var(--on-amber);
+  --color-emerald: var(--emerald);
+  --color-on-emerald: var(--on-emerald);
+  --color-red: var(--red);
+  --color-on-red: var(--on-red);
+  --color-scrim: var(--scrim);
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@utility glass {
+  background-color: var(--glass);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+@utility glass-strong {
+  background-color: var(--glass-strong);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+
+/* Floating layers only (dialogs, menus): the one place a shadow is allowed. */
+@utility shadow-floating {
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    0 10px 15px -3px rgb(0 0 0 / 0.1),
+    0 4px 6px -4px rgb(0 0 0 / 0.1);
+}
+
+/* GLOBAL-DESIGN `label`: 11px, 600, uppercase, +0.06em. */
+@utility label-caps {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    /* Ledger-paper ground: a 32px rule the glass panels blur over. */
+    background-color: var(--page);
+    background-image:
+      linear-gradient(var(--ground-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--ground-line) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  * {
+    border-color: var(--line);
+  }
+  ::selection {
+    background: var(--advance-tint);
+    color: var(--ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--advance);
+    outline-offset: 2px;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Status pills: a state, so a pill (GLOBAL-DESIGN). Tint + border + darkened text keep AA contrast on glass. */
+@layer components {
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .pill::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+  }
+  .pill-emerald { --c: var(--emerald); }
+  .pill-amber { --c: var(--amber); }
+  .pill-red { --c: var(--red); }
+  .pill-slate { --c: var(--muted); }
+  .pill-emerald, .pill-amber, .pill-red, .pill-slate {
+    color: color-mix(in oklab, var(--c) 72%, var(--ink));
+    background: color-mix(in oklab, var(--c) 11%, transparent);
+    border-color: color-mix(in oklab, var(--c) 32%, transparent);
+  }
+}

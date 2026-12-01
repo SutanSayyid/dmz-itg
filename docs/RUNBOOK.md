@@ -1,0 +1,11 @@
+# Runbook: Integration Gateway (fill in during Phase 5)
+- Owner: <name>   Backup owner: <name>   Escalation: <EA / IT security contact>
+- Where it runs: local MVP (docker compose). Pilot: <to agree with IT>
+- Start / stop: <commands>
+- Deploy / roll back: <steps>
+- Restore gateway DB from backup: <steps>   Last restore test: <date>
+- A key has leaked: 1) revoke it in the UI with reason, 2) check audit for calls from that key since the leak, 3) tell the product owner, 4) issue a new key, 5) record in incident log.
+- Rotate API_KEY_PEPPER: <steps; all keys must be reissued>
+- Rotate CONNECTOR_ENCRYPTION_KEY: <steps; re-encrypt stored passwords>
+- Puller failing: <checks>
+- Give or remove admin access: add/remove the user from igw-admins / igw-viewers in the IdP.

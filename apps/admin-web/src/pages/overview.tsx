@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import { Card, CardBody } from '@/components/ui/card';
 import { ErrorNote, Loading, PageHeader, PrefixChip, SectionLabel, StatTile } from '@/components/gateway';
 import { useApp, useLoad } from '@/lib/app-context';
-import { daysFromNow, describeAction, fmtDate, relative } from '@/lib/format';
+import { daysFromNow, describeAction, fmtDate, relative, who } from '@/lib/format';
 
 export function OverviewPage() {
   const { api, navigate } = useApp();
@@ -94,7 +94,7 @@ export function OverviewPage() {
                   <li key={e.id} className="grid grid-cols-[96px_minmax(0,1fr)] gap-3 px-4 py-3 text-[14px]">
                     <span className="font-mono text-[12px] leading-5 tabular text-muted">{relative(e.at)}</span>
                     <span className="min-w-0 text-ink">
-                      <span className="font-medium">{e.actor_id}</span> <span className="break-words text-muted">{describeAction(e.action, e.details)}</span>
+                      <span className="font-medium">{who(e.actor_id)}</span> <span className="break-words text-muted">{describeAction(e.action, e.details)}</span>
                     </span>
                   </li>
                 ))}

@@ -14,21 +14,29 @@ export function BrandMark({ className }: { className?: string }) {
   );
 }
 
+/** "igw_dev_ek2SNpnXhbkT" -> "igw_dev_ek2S••••••••": enough to tell keys apart, like other API platforms show keys. */
+export const maskedKey = (prefix: string) => {
+  const m = /^(igw_(?:dev|prod|hook)_[A-Za-z0-9]{4})/.exec(prefix);
+  return `${m ? m[1] : prefix.slice(0, 12)}${'•'.repeat(8)}`;
+};
+
 /**
- * Signature: the key prefix, the only part of a key that is ever shown after
- * creation. Mono, with the punched hole of a key tag.
+ * A key after creation: masked, never the full key (that is shown once only).
+ * Not selectable, so it is never mistaken for something to copy and use.
+ * Mono, with the punched hole of a key tag.
  */
 export function PrefixChip({ prefix, className, ...props }: { prefix: string } & ComponentProps<'span'>) {
   return (
     <span
+      title="The full key was shown once, when it was created. It cannot be shown again."
       className={cn(
-        'inline-flex h-6 items-center gap-1.5 rounded-xs border border-line bg-card/70 pr-2 pl-1.5 font-mono text-[12px] text-ink',
+        'inline-flex h-6 items-center gap-1.5 rounded-xs border border-line bg-card/70 pr-2 pl-1.5 font-mono text-[12px] text-ink select-none',
         className,
       )}
       {...props}
     >
       <span aria-hidden="true" className="size-1.5 rounded-full border border-muted/70" />
-      {prefix}
+      {maskedKey(prefix)}
     </span>
   );
 }

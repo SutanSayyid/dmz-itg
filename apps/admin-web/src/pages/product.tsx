@@ -12,7 +12,7 @@ import { GenerateKeyDialog, KeyLifecycle, RevokeKeyDialog, RotateKeyDialog, Show
 import { ApiError, type ScopeGrant } from '@/lib/api';
 import { useApp, useLoad } from '@/lib/app-context';
 import { ConnectorTab } from './connector-tab';
-import { describeAction, fmtDate, fmtDateTime, relative } from '@/lib/format';
+import { describeAction, fmtDate, fmtDateTime, relative, who } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 type Tab = 'keys' | 'scopes' | 'connector' | 'activity';
@@ -32,6 +32,10 @@ export function ProductPage({ id, tab }: { id: string; tab: Tab }) {
     );
   }
   const p = product.data;
+  // API keys are made on saved queries now (ADR-0014). A source only shows the older key
+  // screens if it already has keys or dataset grants from before.
+  const legacy = Boolean(p && ((keys.data?.length ?? 0) > 0 || p.scope_count > 0));
+  const shownTab = legacy || tab === 'connector' || tab === 'activity' ? tab : 'connector';
   const refresh = () => {
     product.reload();
     keys.reload();
@@ -44,22 +48,24 @@ export function ProductPage({ id, tab }: { id: string; tab: Tab }) {
         <Loading />
       ) : (
         <>
-          <ProductHeader p={p} onEdit={isAdmin ? () => setEditing(true) : undefined} />
-          <Card>
-            <CardHeader>
-              <CardTitle>Key lifetimes</CardTitle>
-              <span className="text-[13px] text-muted">45 days back, 75 days ahead</span>
-            </CardHeader>
-            <CardBody className="overflow-x-auto">
-              <div className="min-w-[560px]">{keys.data ? <KeyLifecycle keys={keys.data} /> : <Loading />}</div>
-            </CardBody>
-          </Card>
-          <Tabs value={tab} onValueChange={(t) => navigate(t === 'keys' ? `/products/${id}` : `/products/${id}/${t}`)}>
+          <ProductHeader p={p} legacy={legacy} onEdit={isAdmin ? () => setEditing(true) : undefined} />
+          {legacy && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Older API keys: lifetimes</CardTitle>
+                <span className="text-[13px] text-muted">45 days back, 75 days ahead</span>
+              </CardHeader>
+              <CardBody className="overflow-x-auto">
+                <div className="min-w-[560px]">{keys.data ? <KeyLifecycle keys={keys.data} /> : <Loading />}</div>
+              </CardBody>
+            </Card>
+          )}
+          <Tabs value={shownTab} onValueChange={(t) => navigate(t === 'connector' ? `/products/${id}` : `/products/${id}/${t}`)}>
             <TabsList>
-              <TabsTrigger value="keys">Keys</TabsTrigger>
-              <TabsTrigger value="scopes">Data access</TabsTrigger>
               <TabsTrigger value="connector">Data pull</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
+              {legacy && <TabsTrigger value="keys">Older API keys</TabsTrigger>}
+              {legacy && <TabsTrigger value="scopes">Older data access</TabsTrigger>}
             </TabsList>
             <TabsContent value="keys">
               <KeysTab product={p} keys={keys.data} error={keys.error} onChange={refresh} />
@@ -92,13 +98,13 @@ function BackLink() {
       }}
       className="inline-flex w-fit items-center gap-1 text-[13px] text-muted hover:text-ink"
     >
-      <ArrowLeft className="size-3.5" /> Products
+      <ArrowLeft className="size-3.5" /> Sources
     </a>
   );
 }
 
 /** Ownership spine + a faint wash of the environment colour, as in the reference panels. */
-function ProductHeader({ p, onEdit }: { p: Product; onEdit: (() => void) | undefined }) {
+function ProductHeader({ p, legacy, onEdit }: { p: Product; legacy: boolean; onEdit: (() => void) | undefined }) {
   const tint = p.environment === 'prod' ? 'var(--sales)' : 'var(--commit)';
   return (
     <section
@@ -125,11 +131,13 @@ function ProductHeader({ p, onEdit }: { p: Product; onEdit: (() => void) | undef
           <EnvTag env={p.environment} />
         </Fact>
         <Fact label="Owner">{p.owner_email}</Fact>
-        <Fact label="Rate limit">
-          <span className="font-mono tabular">{p.rate_limit_per_min}</span> <span className="text-muted">requests / min per key</span>
-        </Fact>
-        <Fact label="Registered">
-          <span className="font-mono tabular">{fmtDate(p.created_at)}</span> <span className="text-muted">by {p.created_by}</span>
+        {legacy && (
+          <Fact label="Rate limit (older keys)">
+            <span className="font-mono tabular">{p.rate_limit_per_min}</span> <span className="text-muted">requests / min per key</span>
+          </Fact>
+        )}
+        <Fact label="Added">
+          <span className="font-mono tabular">{fmtDate(p.created_at)}</span> <span className="text-muted">by {who(p.created_by)}</span>
         </Fact>
       </dl>
     </section>
@@ -158,7 +166,8 @@ function KeysTab({ product, keys, error, onChange }: { product: Product; keys: A
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">
-          Products send the key as <span className="font-mono text-ink">Authorization: Bearer igw_…</span>. Only the prefix is ever shown after creation.
+          These keys read whole datasets (the older way). New keys are made on a saved query, on the Queries page. A key is shown in full only once, when
+          it is created.
         </p>
         {isAdmin ? (
           <div className="flex items-center gap-3">
@@ -212,7 +221,7 @@ function KeysTab({ product, keys, error, onChange }: { product: Product; keys: A
                     <TableCell>
                       <span className="grid">
                         <span className="font-mono text-[13px] tabular">{fmtDate(k.created_at)}</span>
-                        <span className="text-[12px] text-muted">by {k.created_by}</span>
+                        <span className="text-[12px] text-muted">by {who(k.created_by)}</span>
                       </span>
                     </TableCell>
                     <TableCell>
@@ -395,7 +404,7 @@ function ActivityTab({ productId }: { productId: string }) {
                 page.rows.map((e) => (
                   <TableRow key={e.id}>
                     <TableCell className="font-mono text-[13px] tabular text-muted">{fmtDateTime(e.at)}</TableCell>
-                    <TableCell className="font-medium">{e.actor_id}</TableCell>
+                    <TableCell className="font-medium">{who(e.actor_id)}</TableCell>
                     <TableCell className="text-muted">
                       {describeAction(e.action, e.details)}
                       {typeof e.details['reason'] === 'string' && <span className="block text-[12px]">Reason: {e.details['reason']}</span>}

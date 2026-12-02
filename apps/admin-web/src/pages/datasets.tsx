@@ -10,7 +10,7 @@ import { Table, TableCell, TableEmpty, TableHead, TableRow } from '@/components/
 import { ErrorNote, Loading, PageHeader } from '@/components/gateway';
 import { ApiError } from '@/lib/api';
 import { useApp, useLoad } from '@/lib/app-context';
-import { fmtDateTime, relative } from '@/lib/format';
+import { fmtDateTime, relative, who } from '@/lib/format';
 
 export function DatasetsPage() {
   const { api, navigate, isAdmin } = useApp();
@@ -22,7 +22,7 @@ export function DatasetsPage() {
     <div className="grid gap-6">
       <PageHeader
         title="Datasets"
-        description="The allowlist. A product can only be granted a dataset listed here, and only these columns are ever returned. Explore one to preview it before issuing a key"
+        description="The older way to share data: whole datasets granted to an app. For new work, use Queries & API keys."
         actions={
           isAdmin && (
             <Button variant="advance" onClick={() => setPublishing(true)}>
@@ -45,31 +45,34 @@ export function DatasetsPage() {
           <Table>
             <thead>
               <tr>
-                <TableHead>Scope</TableHead>
-                <TableHead>What it holds</TableHead>
-                <TableHead>Source</TableHead>
+                <TableHead>Dataset</TableHead>
+                <TableHead>Where it comes from</TableHead>
                 <TableHead>Columns returned</TableHead>
                 <TableHead className="w-0" />
               </tr>
             </thead>
             <tbody>
               {datasets.data.length === 0 ? (
-                <TableEmpty colSpan={5}>No datasets yet. Pull a product's tables on its Data pull tab, then publish one here.</TableEmpty>
+                <TableEmpty colSpan={4}>No datasets yet. Pull a product's tables on its Data pull tab, then publish one here.</TableEmpty>
               ) : (
                 datasets.data.map((d) => (
                   <TableRow key={d.name}>
-                    <TableCell className="font-mono text-[13px] font-medium whitespace-nowrap">{d.scope}</TableCell>
-                    <TableCell className="text-muted">{d.description}</TableCell>
+                    <TableCell>
+                      <span className="grid gap-0.5">
+                        <span className="font-medium text-ink">{d.description || d.name}</span>
+                        <span className="font-mono text-[12px] text-muted">{d.name}</span>
+                      </span>
+                    </TableCell>
                     <TableCell className="text-[13px] whitespace-nowrap">
                       {d.kind === 'published' ? (
                         <span className="grid gap-0.5">
-                          <span className="font-mono text-ink">{d.source_landing_table}</span>
+                          <span className="text-ink">Pulled data: {d.source_landing_table?.replace('__', ' → ')}</span>
                           <span className="text-muted">
-                            Published by {d.created_by} {relative(d.created_at)}
+                            Published by {who(d.created_by)} {relative(d.created_at)}
                           </span>
                         </span>
                       ) : (
-                        <span className="text-muted">Curated (reviewed migration)</span>
+                        <span className="text-muted">Sample data (built in)</span>
                       )}
                     </TableCell>
                     <TableCell>

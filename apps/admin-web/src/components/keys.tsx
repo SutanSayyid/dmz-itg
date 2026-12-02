@@ -276,9 +276,13 @@ export function RevokeKeyDialog({
               <Textarea id="revoke-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required />
             </Field>
             <Field
-              label="Type the key prefix to confirm"
+              label="Type this key's ID to confirm"
               htmlFor="revoke-prefix"
-              hint={<span className="font-mono">{apiKey.prefix}</span>}
+              hint={
+                <span>
+                  Key ID <span className="font-mono text-ink">{apiKey.prefix}</span>. An ID only, not the secret key.
+                </span>
+              }
               error={error instanceof ApiError && error.code === 'prefix_mismatch' ? error.message : undefined}
             >
               <Input

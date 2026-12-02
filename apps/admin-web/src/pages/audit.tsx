@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableCell, TableEmpty, TableHead, TableRow, usePagination } from '@/components/ui/table';
 import { ErrorNote, Loading, PageHeader } from '@/components/gateway';
 import { useApp, useLoad } from '@/lib/app-context';
-import { describeAction, fmtDateTime } from '@/lib/format';
+import { describeAction, fmtDateTime, who } from '@/lib/format';
 
 const AREAS = [
   { value: 'all', label: 'All actions' },
@@ -92,7 +92,7 @@ export function AuditPage() {
                     return (
                       <TableRow key={e.id}>
                         <TableCell className="font-mono text-[13px] tabular whitespace-nowrap text-muted">{fmtDateTime(e.at)}</TableCell>
-                        <TableCell className="font-medium whitespace-nowrap">{e.actor_id}</TableCell>
+                        <TableCell className="font-medium whitespace-nowrap">{who(e.actor_id)}</TableCell>
                         <TableCell className="text-muted">
                           {describeAction(e.action, e.details)}
                           {typeof e.details['reason'] === 'string' && <span className="block text-[12px]">Reason: {e.details['reason']}</span>}

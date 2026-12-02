@@ -7,10 +7,10 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/
 import { Checkbox, Field, Input, Label, Segmented } from '@/components/ui/form';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableCell, TableEmpty, TableHead, TableRow } from '@/components/ui/table';
-import { ErrorNote, Loading, ReadOnlyNote } from '@/components/gateway';
+import { ErrorNote, Loading, ReadOnlyNote, maskedKey } from '@/components/gateway';
 import { ApiError } from '@/lib/api';
 import { useApp, useLoad } from '@/lib/app-context';
-import { fmtDateTime, relative } from '@/lib/format';
+import { fmtDateTime, relative, who } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const SCHEDULES = [
@@ -48,7 +48,7 @@ export function ConnectorTab({ product }: { product: Product }) {
   const c = conn.data ?? null;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-start">
       <div className="grid content-start gap-6">
         <SourcePicker key={c?.id ?? 'new'} product={product} connector={c} onSaved={conn.reload} />
         {c?.kind === 'google_sheet' && <ChangeSignal connector={c} onChanged={conn.reload} />}
@@ -243,9 +243,9 @@ function ChangeSignal({ connector, onChanged }: { connector: Connector; onChange
             <span className="pill pill-emerald">
               <Radio className="size-3" /> On
             </span>
-            <span className="font-mono text-[12px] text-ink">{connector.hook.prefix}</span>
+            <span className="font-mono text-[12px] text-ink select-none">{maskedKey(connector.hook.prefix)}</span>
             <span className="text-muted">
-              by {connector.hook.created_by} {relative(connector.hook.created_at)}
+              by {who(connector.hook.created_by)} {relative(connector.hook.created_at)}
             </span>
           </p>
         ) : (
@@ -325,8 +325,8 @@ function ConnectorForm({ product, connector, onSaved }: { product: Product; conn
     <Card>
       <CardHeader>
         <div className="grid gap-1">
-          <CardTitle>Product database</CardTitle>
-          <p className="text-[13px] text-muted">The gateway connects out to this database and copies the listed tables into landing.</p>
+          <CardTitle>PostgreSQL database</CardTitle>
+          <p className="text-[13px] text-muted">The gateway connects to this database, read-only, and copies the tables you list. Then you can use them in queries.</p>
         </div>
       </CardHeader>
       <CardBody>
@@ -385,7 +385,7 @@ function ConnectorForm({ product, connector, onSaved }: { product: Product; conn
             >
               <Input id="c-pw" type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />
             </Field>
-            <Field label="Contracted tables" htmlFor="c-tables" hint="Comma-separated, from the product's data contract" error={fields['tables'] ?? fields['tables.0']}>
+            <Field label="Tables to copy" htmlFor="c-tables" hint="Comma-separated table names" error={fields['tables'] ?? fields['tables.0']}>
               <Input id="c-tables" value={tables} placeholder="orders" onChange={(e) => setTables(e.target.value)} className="font-mono" />
             </Field>
             <div className="grid gap-2">

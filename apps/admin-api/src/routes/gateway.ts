@@ -31,7 +31,11 @@ const PRODUCT_COLUMNS = `p.id, p.name, p.owner_email, p.environment, p.descripti
   p.created_by, p.created_at, p.disabled_at,
   (SELECT count(*) FROM api_keys k WHERE k.product_id = p.id AND ${LIVE})::int AS live_keys,
   (SELECT count(*) FROM product_scopes s WHERE s.product_id = p.id)::int AS scope_count,
-  (SELECT min(k.expires_at) FROM api_keys k WHERE k.product_id = p.id AND ${LIVE}) AS next_expiry`;
+  (SELECT min(k.expires_at) FROM api_keys k WHERE k.product_id = p.id AND ${LIVE}) AS next_expiry,
+  (SELECT c.kind FROM connectors c WHERE c.product_id = p.id) AS source_kind,
+  (SELECT json_build_object('status', r.status, 'at', r.started_at, 'rows', r.rows_copied)
+     FROM connector_runs r JOIN connectors c ON c.id = r.connector_id
+    WHERE c.product_id = p.id ORDER BY r.started_at DESC LIMIT 1) AS last_pull`;
 
 type Params = { id: string };
 /** A database row passed straight to JSON. */

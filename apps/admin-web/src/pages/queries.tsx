@@ -13,7 +13,7 @@ import { ErrorNote, KeyStatusPill, Loading, PageHeader, PrefixChip } from '@/com
 import { GenerateKeyDialog, RevokeKeyDialog, lastUsed } from '@/components/keys';
 import { ApiError, type SqlResult } from '@/lib/api';
 import { useApp, useLoad } from '@/lib/app-context';
-import { fmtDate, relative } from '@/lib/format';
+import { fmtDate, relative, who } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ResultTable, dataApiBase } from './explore';
 
@@ -109,7 +109,7 @@ export function QueriesPage() {
                   <TableCell className="text-right font-mono tabular">{q.live_keys}</TableCell>
                   <TableCell className="text-[13px] whitespace-nowrap text-muted">{q.last_used_at ? relative(q.last_used_at) : 'Never'}</TableCell>
                   <TableCell className="text-[13px] whitespace-nowrap text-muted">
-                    {relative(q.updated_at)} by {q.updated_by}
+                    {relative(q.updated_at)} by {who(q.updated_by)}
                   </TableCell>
                   <TableCell className="text-right">
                     {q.disabled ? <span className="pill pill-slate">Off</span> : <ChevronRight className="ml-auto size-4 text-muted" />}
@@ -150,6 +150,7 @@ export function QueryPage({ code }: { code: string | null }) {
       onSaved={(c, isNew) => (isNew ? navigate(`/queries/${c}`) : saved.reload())}
       onBack={() => navigate('/queries')}
       api={api}
+      onReloadTables={tables.reload}
     />
   );
 }
@@ -164,6 +165,7 @@ function Workspace({
   onSaved,
   onBack,
   api,
+  onReloadTables,
 }: {
   initial: Saved | null;
   tables: QueryTable[] | null;
@@ -172,6 +174,7 @@ function Workspace({
   onSaved: (code: string, isNew: boolean) => void;
   onBack: () => void;
   api: ReturnType<typeof useApp>['api'];
+  onReloadTables: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
@@ -245,7 +248,7 @@ function Workspace({
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
-        <TableBrowser tables={tables} error={tablesError} onTable={useTable} onColumn={(c) => insert(c)} />
+        <TableBrowser tables={tables} error={tablesError} onTable={useTable} onColumn={(c) => insert(c)} onReload={onReloadTables} isAdmin={isAdmin} />
 
         <div className="grid min-w-0 gap-6">
           <Card>
@@ -377,12 +380,43 @@ function TableBrowser({
   error,
   onTable,
   onColumn,
+  onReload,
+  isAdmin,
 }: {
   tables: QueryTable[] | null;
   error: unknown;
   onTable: (t: QueryTable) => void;
   onColumn: (c: string) => void;
+  onReload: () => void;
+  isAdmin: boolean;
 }) {
+  const { api } = useApp();
+  const [pulling, setPulling] = useState<string | null>(null);
+  const [pullError, setPullError] = useState<unknown>(null);
+  /** Start a pull for a table that is not ready, then check back until it is. */
+  const pullNow = (t: QueryTable) => {
+    if (!t.connector_id) return;
+    setPulling(t.sql_name);
+    setPullError(null);
+    api.runConnector(t.connector_id).then(
+      () => {
+        let tries = 0;
+        const tick = setInterval(() => {
+          tries++;
+          onReload();
+          if (tries >= 20) {
+            clearInterval(tick);
+            setPulling(null);
+          }
+        }, 3000);
+        setTimeout(() => (clearInterval(tick), setPulling(null)), 61_000);
+      },
+      (e: unknown) => {
+        setPulling(null);
+        setPullError(e);
+      },
+    );
+  };
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const shown = useMemo(
@@ -422,7 +456,21 @@ function TableBrowser({
           </p>
         ) : (
           <ul>
-            {shown.map((t) => (
+            {shown.map((t) =>
+              !t.ready ? (
+                <li key={t.sql_name} className="grid gap-2 border-b border-line px-4 py-3 last:border-b-0">
+                  <span className="grid">
+                    <span className="truncate text-[14px] font-medium text-muted">{t.label}</span>
+                    <span className="truncate text-[12px] text-muted">{t.source}</span>
+                  </span>
+                  <span className="text-[12px] text-muted">Not ready yet: it needs one fresh pull before you can query it.</span>
+                  {isAdmin && t.connector_id && (
+                    <Button size="sm" className="w-fit" disabled={pulling !== null} onClick={() => pullNow(t)}>
+                      {pulling === t.sql_name ? 'Pulling… this page updates by itself' : 'Pull now'}
+                    </Button>
+                  )}
+                </li>
+              ) : (
               <li key={t.sql_name} className="border-b border-line last:border-b-0">
                 <div className="flex items-start gap-2 px-4 py-3">
                   <button
@@ -460,8 +508,14 @@ function TableBrowser({
                   </ul>
                 )}
               </li>
-            ))}
+              ),
+            )}
           </ul>
+        )}
+        {pullError !== null && (
+          <div className="p-4">
+            <ErrorNote error={pullError} />
+          </div>
         )}
       </div>
       <p className="border-t border-line px-4 py-3 text-[12px] text-muted">Click a table to start a query; click a column to insert it.</p>

@@ -79,3 +79,7 @@ export function describeAction(action: string, details: Record<string, unknown>)
       return action;
   }
 }
+
+/** Who did something, for people: older records hold an opaque account id instead of a name. */
+export const who = (by: string | null | undefined): string =>
+  !by ? 'unknown' : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(by) ? 'an admin' : by;

@@ -6,10 +6,10 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { Field, Input, Label, Textarea } from '@/components/ui/form';
 import { Table, TableCell, TableEmpty, TableHead, TableRow, usePagination } from '@/components/ui/table';
-import { EnvTag, ErrorNote, Loading, PageHeader, ReadOnlyNote } from '@/components/gateway';
+import { ErrorNote, Loading, PageHeader, ReadOnlyNote } from '@/components/gateway';
 import { ApiError } from '@/lib/api';
 import { useApp, useLoad } from '@/lib/app-context';
-import { fmtDate, relative } from '@/lib/format';
+import { relative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 export function ProductsPage() {
@@ -28,13 +28,13 @@ export function ProductsPage() {
   return (
     <div className="grid gap-6">
       <PageHeader
-        title="Products"
-        description="Each product gets its own API keys and its own list of readable datasets"
+        title="Sources"
+        description="Where your data comes from: a Google Sheet or a database. Pull it here, then use it on the Queries page."
         actions={
           isAdmin && (
             <Button variant="advance" onClick={() => setRegistering(true)}>
               <Plus />
-              Register product
+              Add source
             </Button>
           )
         }
@@ -61,18 +61,16 @@ export function ProductsPage() {
             <Table>
               <thead>
                 <tr>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Environment</TableHead>
+                  <TableHead>Source</TableHead>
+                  <TableHead>Connected to</TableHead>
+                  <TableHead>Last pull</TableHead>
                   <TableHead className="hidden md:table-cell">Owner</TableHead>
-                  <TableHead className="text-right">Live keys</TableHead>
-                  <TableHead className="hidden text-right md:table-cell">Datasets</TableHead>
-                  <TableHead className="hidden md:table-cell">Next expiry</TableHead>
                 </tr>
               </thead>
               <tbody>
                 {page.rows.length === 0 ? (
-                  <TableEmpty colSpan={6}>
-                    {query ? 'No product matches that search' : isAdmin ? 'No products yet. Register the first product to issue it a key.' : 'No products yet'}
+                  <TableEmpty colSpan={4}>
+                    {query ? 'No source matches that search' : isAdmin ? 'No sources yet. Add one, then connect its Google Sheet or database on its Data pull tab.' : 'No sources yet'}
                   </TableEmpty>
                 ) : (
                   page.rows.map((p) => <ProductRow key={p.id} p={p} onOpen={() => navigate(`/products/${p.id}`)} />)
@@ -93,8 +91,10 @@ export function ProductsPage() {
   );
 }
 
+const PULL_TONE = { queued: 'pill-amber', running: 'pill-amber', succeeded: 'pill-emerald', failed: 'pill-red' } as const;
+const PULL_LABEL = { queued: 'Waiting', running: 'Pulling', succeeded: 'OK', failed: 'Failed' } as const;
+
 function ProductRow({ p, onOpen }: { p: Product; onOpen: () => void }) {
-  const soon = p.next_expiry && new Date(p.next_expiry).getTime() - Date.now() < 14 * 86_400_000;
   return (
     <TableRow className="cursor-pointer" onClick={onOpen}>
       <TableCell>
@@ -110,25 +110,23 @@ function ProductRow({ p, onOpen }: { p: Product; onOpen: () => void }) {
         </a>
         {p.disabled_at && <span className="ml-2 pill pill-slate">Disabled</span>}
       </TableCell>
-      <TableCell>
-        <EnvTag env={p.environment} />
+      <TableCell className="text-[13px]">
+        {p.source_kind === 'google_sheet' ? 'Google Sheet' : p.source_kind === 'postgres' ? 'PostgreSQL database' : <span className="text-muted">Not connected yet</span>}
       </TableCell>
-      <TableCell className="hidden text-muted md:table-cell">{p.owner_email}</TableCell>
-      <TableCell className="text-right font-mono tabular">
-        {p.live_keys}
-        <span className="text-muted"> / 2</span>
-      </TableCell>
-      <TableCell className="hidden text-right font-mono tabular md:table-cell">{p.scope_count}</TableCell>
-      <TableCell className="hidden md:table-cell">
-        {p.next_expiry ? (
-          <span className="grid">
-            <span className="font-mono text-[13px] tabular">{fmtDate(p.next_expiry)}</span>
-            <span className={cn('text-[12px]', soon ? 'text-amber' : 'text-muted')}>{relative(p.next_expiry)}</span>
+      <TableCell className="whitespace-nowrap">
+        {p.last_pull ? (
+          <span className="inline-flex items-center gap-2">
+            <span className={cn('pill', PULL_TONE[p.last_pull.status])}>{PULL_LABEL[p.last_pull.status]}</span>
+            <span className="text-[13px] text-muted">
+              {relative(p.last_pull.at)}
+              {p.last_pull.status === 'succeeded' && ` · ${Number(p.last_pull.rows).toLocaleString('en-US')} rows`}
+            </span>
           </span>
         ) : (
-          <span className="text-muted">No live key</span>
+          <span className="text-[13px] text-muted">Never</span>
         )}
       </TableCell>
+      <TableCell className="hidden text-muted md:table-cell">{p.owner_email}</TableCell>
     </TableRow>
   );
 }
@@ -154,7 +152,7 @@ function RegisterProductDialog({
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) setError(null); onOpenChange(o); }}>
       <DialogContent>
-        <DialogHeader title="Register product" description="The product starts with no keys and no datasets. Nothing can be read until you grant it." />
+        <DialogHeader title="Add source" description="Name the system or team the data comes from, e.g. “Purchasing sheet”. You connect the sheet or database next." />
         <form
           className="grid gap-4"
           onSubmit={(e) => {
@@ -210,7 +208,7 @@ function RegisterProductDialog({
               Cancel
             </Button>
             <Button type="submit" variant="advance" disabled={busy}>
-              Register product
+              Add source
             </Button>
           </DialogFooter>
         </form>

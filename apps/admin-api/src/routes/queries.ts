@@ -61,9 +61,9 @@ export function registerQueryRoutes(app: FastifyInstance, deps: { pool: Pool; ex
   app.get('/api/query-tables', { preHandler: requireRole('viewer') }, async (): Promise<QueryTable[]> => {
     const pulled = await pool.query<{
       landing_table: string; source_table: string; columns: { name: string; type: string }[]; row_count: number; loaded_at: string;
-      product_name: string; kind: string; sheet_tabs: { tab: string; table: string }[] | null; ready: boolean;
+      product_name: string; kind: string; sheet_tabs: { tab: string; table: string }[] | null; ready: boolean; connector_id: string;
     }>(
-      `SELECT l.landing_table, l.source_table, l.columns, l.row_count, l.loaded_at, p.name AS product_name, c.kind, c.sheet_tabs,
+      `SELECT l.landing_table, l.source_table, l.columns, l.row_count, l.loaded_at, p.name AS product_name, c.kind, c.sheet_tabs, c.id AS connector_id,
               EXISTS (SELECT 1 FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'data' AND t.relname = l.landing_table) AS ready
          FROM landing_tables l JOIN products p ON p.id = l.product_id JOIN connectors c ON c.id = l.connector_id
         WHERE p.disabled_at IS NULL
@@ -71,13 +71,15 @@ export function registerQueryRoutes(app: FastifyInstance, deps: { pool: Pool; ex
     );
     const curated = await pool.query<{ name: string; description: string }>(`SELECT name, description FROM datasets WHERE kind = 'curated' ORDER BY name`);
     return [
-      ...pulled.rows.filter((r) => r.ready).map((r) => ({
+      ...pulled.rows.map((r) => ({
         sql_name: `data.${r.landing_table}`,
         label: r.sheet_tabs?.find((t) => t.table === r.source_table)?.tab ?? r.source_table,
         source: `${r.kind === 'google_sheet' ? 'Google Sheet' : 'Database'} · ${r.product_name}`,
         row_count: r.row_count,
         loaded_at: r.loaded_at,
         columns: r.columns,
+        ready: r.ready,
+        connector_id: r.connector_id,
       })),
       ...curated.rows
         .filter((d) => DATASET_DEFS[d.name])
@@ -88,6 +90,8 @@ export function registerQueryRoutes(app: FastifyInstance, deps: { pool: Pool; ex
           row_count: null,
           loaded_at: null,
           columns: DATASET_DEFS[d.name]!.columns.map((c) => ({ name: c.name, type: c.kind })),
+          ready: true,
+          connector_id: null,
         })),
     ];
   });

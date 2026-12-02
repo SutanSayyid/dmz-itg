@@ -22,7 +22,7 @@ export function parseRoute(path: string): Route {
   switch (head) {
     case 'products':
       if (!id) return { name: 'products' };
-      return { name: 'product', id, tab: tab === 'scopes' || tab === 'activity' || tab === 'connector' ? tab : 'keys' };
+      return { name: 'product', id, tab: tab === 'scopes' || tab === 'activity' || tab === 'keys' ? tab : 'connector' };
     case 'datasets':
       return id ? { name: 'explore', dataset: decodeURIComponent(id) } : { name: 'datasets' };
     case 'audit':

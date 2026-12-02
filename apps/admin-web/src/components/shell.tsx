@@ -1,5 +1,5 @@
 import { Dialog as DialogPrimitive } from 'radix-ui';
-import { Boxes, Database, FileCode2, LayoutGrid, LogOut, Menu, Moon, ScrollText, Sun, X } from 'lucide-react';
+import { Boxes, FileCode2, LayoutGrid, LogOut, Menu, Moon, ScrollText, Sun, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useApp } from '@/lib/app-context';
 import type { Route } from '@/lib/router';
@@ -13,9 +13,8 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Box
     group: 'Gateway',
     items: [
       { to: '/', label: 'Overview', icon: LayoutGrid, match: ['overview'] },
-      { to: '/queries', label: 'Queries', icon: FileCode2, match: ['queries', 'query'] },
-      { to: '/products', label: 'Apps & sources', icon: Boxes, match: ['products', 'product'] },
-      { to: '/datasets', label: 'Datasets', icon: Database, match: ['datasets', 'explore'] },
+      { to: '/products', label: 'Sources', icon: Boxes, match: ['products', 'product'] },
+      { to: '/queries', label: 'Queries & API keys', icon: FileCode2, match: ['queries', 'query'] },
     ],
   },
   {

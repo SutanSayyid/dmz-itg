@@ -80,6 +80,9 @@ export interface Product {
   live_keys: number;
   scope_count: number;
   next_expiry: string | null;
+  /** The connected source, if any (Phase 7: products are shown as "Sources"). */
+  source_kind?: 'postgres' | 'google_sheet' | null;
+  last_pull?: { status: 'queued' | 'running' | 'succeeded' | 'failed'; at: string; rows: number } | null;
 }
 
 export interface ApiKeyMeta {
@@ -327,4 +330,8 @@ export interface QueryTable {
   row_count: number | null;
   loaded_at: string | null;
   columns: { name: string; type: string }[];
+  /** False until the first pull after saved queries were turned on (data.* copy missing). */
+  ready: boolean;
+  /** The pull to run to make it ready (pulled tables only). */
+  connector_id: string | null;
 }

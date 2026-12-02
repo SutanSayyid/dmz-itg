@@ -21,6 +21,14 @@ const SCHEDULES = [
   { value: '1440', label: 'Every day' },
 ];
 
+/** Who or what started a run, in words. Older runs recorded an account id instead of a name. */
+function startedBy(by: string): string {
+  if (by === 'sheet-change') return 'After a sheet edit';
+  if (by === 'schedule') return 'On schedule';
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(by)) return 'Run now by an admin';
+  return `Run now by ${by}`;
+}
+
 const RUN_PILL: Record<RunStatus, { tone: string; label: string }> = {
   queued: { tone: 'pill-amber', label: 'Queued' },
   running: { tone: 'pill-amber', label: 'Running' },
@@ -495,10 +503,10 @@ function RunHistory({ connector }: { connector: Connector }) {
             ) : (
               runs.data.map((r: ConnectorRun) => (
                 <TableRow key={r.id}>
-                  <TableCell>
-                    <span className="grid">
-                      <span className="font-mono text-[13px] tabular">{fmtDateTime(r.started_at)}</span>
-                      <span className="text-[12px] text-muted">by {r.requested_by} · {relative(r.started_at)}</span>
+                  <TableCell className="whitespace-nowrap">
+                    <span className="grid" title={fmtDateTime(r.started_at)}>
+                      <span className="text-[13px] text-ink">{relative(r.started_at)}</span>
+                      <span className="text-[12px] text-muted">{startedBy(r.requested_by)}</span>
                     </span>
                   </TableCell>
                   <TableCell>

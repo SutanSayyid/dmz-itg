@@ -468,6 +468,20 @@ export function createDemoApi(): GatewayApi & { setRole(role: Role): void; role:
     exploreDatasets: () => delay(exploreDefs),
     exploreQuery: (dataset, params) => delay(demoQuery(dataset, params)),
     landingTables: () => delay(demoLanding),
+    // Queries need a database, so the preview only lists tables and explains.
+    queryTables: () =>
+      delay(
+        demoLanding.map((t) => ({
+          sql_name: `data.${t.landing_table}`, label: t.source_table, source: `Database · ${t.product_name}`, row_count: t.row_count,
+          loaded_at: t.loaded_at, columns: t.columns.map((c) => ({ name: c.name, type: c.type })),
+        })),
+      ),
+    runQuery: () => Promise.reject(new ApiError(501, 'demo', 'The design preview has no database, so queries cannot run here.')),
+    savedQueries: () => delay([]),
+    savedQuery: () => Promise.reject(new ApiError(404, 'not_found', 'Not found')),
+    createQuery: () => Promise.reject(new ApiError(501, 'demo', 'The design preview cannot save queries.')),
+    updateQuery: () => Promise.reject(new ApiError(501, 'demo', 'The design preview cannot save queries.')),
+    setQueryAccess: () => Promise.reject(new ApiError(501, 'demo', 'The design preview cannot change queries.')),
     async publishDataset(body) {
       admin();
       const t = demoLanding.find((x) => x.landing_table === body.landing_table);

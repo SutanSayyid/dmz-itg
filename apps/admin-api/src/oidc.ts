@@ -88,7 +88,9 @@ export function createOidc(cfg: AdminConfig['oidc']): OidcProvider {
           userinfo = `failed: ${err instanceof Error ? err.name : 'unknown'}`;
         }
       }
-      const username = typeof claims['preferred_username'] === 'string' ? claims['preferred_username'] : claims.sub;
+      // A readable name for "by …" and the audit log: the IdP's username, else the email, else the opaque subject.
+      const username =
+        typeof claims['preferred_username'] === 'string' ? claims['preferred_username'] : typeof email === 'string' ? email : claims.sub;
       return {
         sub: claims.sub,
         username,

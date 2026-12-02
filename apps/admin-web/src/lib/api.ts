@@ -3,6 +3,10 @@ import type {
   Connector,
   ConnectorPut,
   NewChangeHook,
+  QueryRun,
+  QueryTable,
+  SavedQuery,
+  SavedQuerySave,
   SheetConnectorPut,
   ConnectorRun,
   ApiKeyMeta,
@@ -87,6 +91,13 @@ export interface GatewayApi {
   exploreQuery(dataset: string, params: Record<string, string>): Promise<ExploreResult>;
   exploreSql(sql: string): Promise<SqlResult>;
   landingTables(): Promise<LandingTable[]>;
+  queryTables(): Promise<QueryTable[]>;
+  runQuery(body: QueryRun): Promise<SqlResult & { params: { name: string; type: string }[] }>;
+  savedQueries(): Promise<(SavedQuery & { disabled: boolean })[]>;
+  savedQuery(code: string): Promise<SavedQuery & { disabled: boolean }>;
+  createQuery(body: SavedQuerySave): Promise<SavedQuery & { disabled: boolean }>;
+  updateQuery(code: string, body: SavedQuerySave): Promise<SavedQuery & { disabled: boolean }>;
+  setQueryAccess(code: string, enabled: boolean, confirmCode?: string): Promise<SavedQuery & { disabled: boolean }>;
   publishDataset(body: DatasetPublish): Promise<{ name: string }>;
   unpublishDataset(name: string, confirmName: string): Promise<{ name: string; revoked_from_products: number }>;
 }
@@ -170,6 +181,14 @@ export function createHttpApi(): GatewayApi {
     exploreQuery: (dataset, params) => request('POST', '/api/explore/query', { dataset, params }),
     exploreSql: (sql) => request('POST', '/api/explore/sql', { sql }),
     landingTables: () => request('GET', '/api/landing-tables'),
+    queryTables: () => request('GET', '/api/query-tables'),
+    runQuery: (body) => request('POST', '/api/queries/run', body),
+    savedQueries: () => request('GET', '/api/queries'),
+    savedQuery: (code) => request('GET', `/api/queries/${encodeURIComponent(code)}`),
+    createQuery: (body) => request('POST', '/api/queries', body),
+    updateQuery: (code, body) => request('PUT', `/api/queries/${encodeURIComponent(code)}`, body),
+    setQueryAccess: (code, enabled, confirmCode) =>
+      request('POST', `/api/queries/${encodeURIComponent(code)}/access`, enabled ? { enabled } : { enabled, confirm_code: confirmCode }),
     publishDataset: (body) => request('POST', '/api/datasets', body),
     unpublishDataset: (name, confirmName) =>
       request('POST', `/api/datasets/${encodeURIComponent(name)}/unpublish`, { confirm_name: confirmName }),

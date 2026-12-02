@@ -6,6 +6,8 @@ export type Route =
   | { name: 'product'; id: string; tab: 'keys' | 'scopes' | 'connector' | 'activity' }
   | { name: 'datasets' }
   | { name: 'explore'; dataset: string }
+  | { name: 'queries' }
+  | { name: 'query'; code: string | null }
   | { name: 'audit' }
   | { name: 'no-access' }
   | { name: 'signed-out' }
@@ -25,6 +27,8 @@ export function parseRoute(path: string): Route {
       return id ? { name: 'explore', dataset: decodeURIComponent(id) } : { name: 'datasets' };
     case 'audit':
       return { name: 'audit' };
+    case 'queries':
+      return id ? { name: 'query', code: id === 'new' ? null : decodeURIComponent(id) } : { name: 'queries' };
     case 'no-access':
       return { name: 'no-access' };
     case 'signed-out':

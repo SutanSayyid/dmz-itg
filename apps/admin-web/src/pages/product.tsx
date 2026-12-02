@@ -57,7 +57,7 @@ export function ProductPage({ id, tab }: { id: string; tab: Tab }) {
           <Tabs value={tab} onValueChange={(t) => navigate(t === 'keys' ? `/products/${id}` : `/products/${id}/${t}`)}>
             <TabsList>
               <TabsTrigger value="keys">Keys</TabsTrigger>
-              <TabsTrigger value="scopes">Datasets</TabsTrigger>
+              <TabsTrigger value="scopes">Data access</TabsTrigger>
               <TabsTrigger value="connector">Data pull</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
             </TabsList>
@@ -281,8 +281,11 @@ function ScopesTab({ productId, onChange }: { productId: string; onChange: () =>
     <Card>
       <CardHeader>
         <div className="grid gap-1">
-          <CardTitle>Readable datasets</CardTitle>
-          <p className="text-[13px] text-muted">Deny by default: the product can read only what is ticked. Changes apply to the next request.</p>
+          <CardTitle>What this app can read</CardTitle>
+          <p className="text-[13px] text-muted">
+            Tick the datasets this app’s API keys may read. Nothing is shared until it is ticked, and changes apply from the next request. To share
+            just part of the data, save a query on the Queries page instead: it gets its own key.
+          </p>
         </div>
         {isAdmin && (
           <div className="flex items-center gap-3">

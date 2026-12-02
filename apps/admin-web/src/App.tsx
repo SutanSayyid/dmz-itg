@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { AuditPage } from '@/pages/audit';
 import { DatasetsPage } from '@/pages/datasets';
 import { ExplorePage } from '@/pages/explore';
+import { QueriesPage, QueryPage } from '@/pages/queries';
 import { OverviewPage } from '@/pages/overview';
 import { ProductPage } from '@/pages/product';
 import { ProductsPage } from '@/pages/products';
@@ -92,6 +93,12 @@ export function App({ api }: { api: GatewayApi }) {
       break;
     case 'datasets':
       page = <DatasetsPage />;
+      break;
+    case 'queries':
+      page = <QueriesPage />;
+      break;
+    case 'query':
+      page = <QueryPage key={route.code ?? 'new'} code={route.code} />;
       break;
     case 'explore':
       page = <ExplorePage key={route.dataset} name={route.dataset} />;

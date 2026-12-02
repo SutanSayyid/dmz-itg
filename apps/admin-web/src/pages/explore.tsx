@@ -35,7 +35,7 @@ const isNumericType = (t: string) => t === 'integer' || t === 'numeric';
 const asNumber = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : null);
 
 /** Data API base for the copy-paste URL: same origin in the cloud (/v1), port 8000 on a laptop. */
-const dataApiBase = () =>
+export const dataApiBase = () =>
   ['localhost', '127.0.0.1'].includes(window.location.hostname) ? 'http://localhost:8000' : window.location.origin;
 
 export function ExplorePage({ name }: { name: string }) {
@@ -395,7 +395,7 @@ function Cell({ value }: { value: unknown }): ReactNode {
   return asText(value);
 }
 
-function ResultTable({ columns, rows, caption }: { columns: string[]; rows: Record<string, unknown>[]; caption: string }) {
+export function ResultTable({ columns, rows, caption }: { columns: string[]; rows: Record<string, unknown>[]; caption: string }) {
   const numericCol = (c: string) => rows.length > 0 && rows.every((r) => r[c] === null || asNumber(r[c]) !== null);
   return (
     <Card className="overflow-hidden">

@@ -215,7 +215,19 @@ function PublishDialog({ open, onOpenChange, onPublished }: { open: boolean; onO
             )}
             {table && (
               <fieldset className="grid gap-2">
-                <legend className="mb-2 text-[13px] font-medium text-ink">Columns to expose</legend>
+                <legend className="mb-2 flex w-full items-center justify-between text-[13px] font-medium text-ink">
+                  Columns to expose
+                  <button
+                    type="button"
+                    className="text-[12px] font-normal text-on-tint underline-offset-2 hover:underline"
+                    onClick={() => {
+                      const all = table.columns.filter((c) => c.kind).map((c) => c.name);
+                      setColumns(columns.length === all.length ? [] : all);
+                    }}
+                  >
+                    {columns.length === table.columns.filter((c) => c.kind).length ? 'Clear all' : 'Select all'}
+                  </button>
+                </legend>
                 {table.columns.map((c) => {
                   const id = `pub-col-${c.name}`;
                   return (

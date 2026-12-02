@@ -19,7 +19,12 @@ if (!onVercel && existsSync(envFile)) process.loadEnvFile(envFile);
 const config = loadConfig();
 const pool = new pg.Pool({ ...pgConfig(config.dbUrl), max: 5, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 });
 if (onVercel) attachDatabasePool(pool);
-const app = await buildDataApp({ config, pool });
+// Saved queries run on their own login (igw_query: read-only on curated.* and data.*).
+const queryPool = config.queryDbUrl
+  ? new pg.Pool({ ...pgConfig(config.queryDbUrl), max: 3, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000, query_timeout: 15_000 })
+  : undefined;
+if (onVercel && queryPool) attachDatabasePool(queryPool);
+const app = await buildDataApp({ config, pool, ...(queryPool ? { queryPool } : {}) });
 
 const shutdown = async () => {
   await app.close();

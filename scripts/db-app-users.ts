@@ -16,6 +16,7 @@ const apps: { role: string; group: GroupRole; passwordVar: string }[] = [
   { role: 'igw_data_app', group: 'igw_data', passwordVar: 'DATA_API_DB_PASSWORD' },
   { role: 'igw_puller_app', group: 'igw_puller', passwordVar: 'PULLER_DB_PASSWORD' },
   { role: 'igw_explorer_app', group: 'igw_explorer', passwordVar: 'EXPLORER_DB_PASSWORD' },
+  { role: 'igw_query_app', group: 'igw_query', passwordVar: 'QUERY_DB_PASSWORD' },
 ];
 
 const url = databaseUrl('gateway', 'direct');

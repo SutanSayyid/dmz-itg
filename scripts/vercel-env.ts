@@ -25,6 +25,7 @@ const FROM_DOT_ENV = [
   'DATA_API_DB_PASSWORD',
   'PULLER_DB_PASSWORD',
   'EXPLORER_DB_PASSWORD',
+  'QUERY_DB_PASSWORD',
 ];
 // Who is an admin/viewer is set by a person in the Vercel dashboard. Never overwrite it
 // from a file unless asked: `--with-role-lists`.

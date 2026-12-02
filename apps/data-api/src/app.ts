@@ -15,6 +15,13 @@ import {
   parseQuerySpec,
   HOOK_PATTERN,
   KEY_PATTERN,
+  QUERY_CODE,
+  ReadOnlyQueryError,
+  SavedQueryError,
+  compileSavedQuery,
+  paramValues,
+  runReadOnlySelect,
+  type QueryParam,
   hashApiKey,
   MAX_AGGREGATE_ROWS,
   MAX_PAGE_SIZE,
@@ -45,6 +52,8 @@ declare module 'fastify' {
 export interface DataAppDeps {
   config: DataConfig;
   pool: Pool;
+  /** Saved queries (ADR-0014): a login that is a member of igw_query only. */
+  queryPool?: Pool;
   logStream?: NodeJS.WritableStream;
   /** Tests only (S20). Never used by server.ts. */
   extraRoutes?: (app: FastifyInstance) => void;
@@ -121,13 +130,14 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
 
   // Audit every data API call after the response (US-09): prefix, product, endpoint, dataset, status, rows, latency, IP.
   app.addHook('onResponse', async (request, reply) => {
-    if (!request.url.startsWith('/v1/datasets')) return; // sheet change signals audit themselves
+    const isQuery = request.url.startsWith('/v1/queries');
+    if (!request.url.startsWith('/v1/datasets') && !isQuery) return; // sheet change signals audit themselves
     try {
       await writeAudit(pool, {
         actorType: 'key',
         actorId: request.apiKey?.prefix ?? prefixOf(presentedKey(request)) ?? 'anonymous',
         action: 'api.request',
-        ...(request.auditDataset ? { targetType: 'dataset', targetId: request.auditDataset } : {}),
+        ...(request.auditDataset ? { targetType: isQuery ? 'query' : 'dataset', targetId: request.auditDataset } : {}),
         ip: request.ip,
         details: {
           ...(request.apiKey ? { product_id: request.apiKey.productId } : {}),
@@ -221,6 +231,68 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
   });
 
   app.get('/v1/health', (_request, reply) => reply.send({ status: 'ok' }));
+
+  /**
+   * Saved query (Phase 7, ADR-0014), like SAP Service Layer SQLQueries('code')/List.
+   * Order of checks: key (401) -> rate limit (429) -> query exists (404) ->
+   * scope read:query.<code> (403) -> parameters (400) -> run.
+   * The caller sends parameter VALUES only; they are bind parameters with a
+   * fixed cast. The SQL itself was written and saved by an admin.
+   */
+  app.get<{ Params: { code: string }; Querystring: Record<string, string | undefined> }>(
+    '/v1/queries/:code',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const code = request.params.code;
+      const saved = QUERY_CODE.test(code)
+        ? (await pool.query<{ sql_text: string; params: QueryParam[] }>('SELECT sql_text, params FROM saved_queries WHERE code = $1', [code])).rows[0]
+        : undefined;
+      if (!saved) return sendError(reply, request, 404, 'not_found', 'Not found.');
+      request.auditDataset = code;
+      if (!request.apiKey!.scopes.includes(`read:query.${code}`)) {
+        return sendError(reply, request, 403, 'forbidden', 'This key is not allowed to run this query.');
+      }
+      if (!deps.queryPool) return sendError(reply, request, 503, 'queries_off', 'Saved queries are not available on this deployment.');
+
+      const q = request.query;
+      const known = new Set(['$top', '$skip', ...saved.params.map((p) => p.name)]);
+      const unknown = Object.keys(q).filter((k) => !known.has(k));
+      if (unknown.length) return sendError(reply, request, 400, 'bad_request', `Unknown parameter: ${unknown[0]!.slice(0, 40)}`);
+      const top = q['$top'] ?? '100';
+      const skip = q['$skip'] ?? '0';
+      if (!/^\d{1,4}$/.test(top) || Number(top) < 1 || Number(top) > 1000) return sendError(reply, request, 400, 'bad_request', '$top must be 1 to 1000.');
+      if (!/^\d{1,7}$/.test(skip)) return sendError(reply, request, 400, 'bad_request', '$skip must be 0 or more.');
+
+      let compiled;
+      let values;
+      try {
+        values = paramValues(saved.params, q);
+        compiled = compileSavedQuery(saved.sql_text, saved.params);
+      } catch (err) {
+        if (err instanceof SavedQueryError) return sendError(reply, request, 400, 'bad_request', err.message);
+        throw err;
+      }
+      let result;
+      try {
+        result = await runReadOnlySelect(deps.queryPool, compiled.text, values, { limit: Number(top), offset: Number(skip), timeoutMs: 10_000 });
+      } catch (err) {
+        if (!(err instanceof ReadOnlyQueryError)) throw err;
+        // The reason goes to the log for the admin; the caller gets no SQL details.
+        request.log.warn({ query: code, reason: err.message }, 'saved query failed');
+        return sendError(reply, request, 502, 'query_failed', 'The saved query could not run. Ask the gateway admin to check it.');
+      }
+      request.auditRows = result.rows.length;
+      const next = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => e[1] !== undefined));
+      next.set('$top', top);
+      next.set('$skip', String(Number(skip) + result.rows.length));
+      return {
+        query: code,
+        columns: result.columns,
+        rows: result.rows,
+        next: result.more ? `/v1/queries/${code}?${next.toString()}` : null,
+      };
+    },
+  );
 
   app.get('/v1/datasets', { preHandler: authenticate }, async (request) => {
     const list = await readable(request.apiKey!.scopes);

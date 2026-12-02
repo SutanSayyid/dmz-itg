@@ -1,7 +1,7 @@
 import type { ClientBase } from 'pg';
 
 /** The NOLOGIN group roles created by migration 0001 (DESIGN 8). */
-export const GROUP_ROLES = ['igw_admin', 'igw_data', 'igw_puller', 'igw_explorer'] as const;
+export const GROUP_ROLES = ['igw_admin', 'igw_data', 'igw_puller', 'igw_explorer', 'igw_query'] as const;
 export type GroupRole = (typeof GROUP_ROLES)[number];
 
 const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;

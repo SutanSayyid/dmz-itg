@@ -93,7 +93,8 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: { pool: Pool; 
 
   // ---- Products (US-02) ----------------------------------------------------
   app.get('/api/products', read, async () => {
-    const { rows } = await pool.query<Row>(`SELECT ${PRODUCT_COLUMNS} FROM products p ORDER BY p.created_at DESC LIMIT 1000`);
+    // Query clients (one per saved query) are managed on the Queries page, not listed as products.
+    const { rows } = await pool.query<Row>(`SELECT ${PRODUCT_COLUMNS} FROM products p WHERE p.purpose = 'app' ORDER BY p.created_at DESC LIMIT 1000`);
     return rows;
   });
 

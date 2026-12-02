@@ -258,8 +258,12 @@ async function refreshCatalogAndPublished(
   const g = await gateway.connect();
   try {
     await g.query('BEGIN');
+    // DDL and refreshes run as the group role, so data.* tables are owned by igw_puller
+    // (any puller login can refresh them), not by one login.
+    await g.query('SET LOCAL ROLE igw_puller');
     for (const t of run.extracted) {
       const landingTable = `${run.slug}__${t.table}`;
+      await refreshDataTable(g, landingTable, t);
       await g.query(
         `INSERT INTO landing_tables (landing_table, product_id, connector_id, source_table, columns, row_count, run_id, loaded_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now())
@@ -362,4 +366,39 @@ async function queueFollowUp(gateway: pg.Pool, connectorId: string): Promise<voi
     `INSERT INTO connector_runs (connector_id, status, requested_by) VALUES ($1, 'queued', 'sheet-change') ON CONFLICT DO NOTHING`,
     [connectorId],
   );
+}
+
+/**
+ * data.<landing_table> (Phase 7, ADR-0014): a clean, queryable copy of each
+ * pulled table (all columns, the source's types, no internal columns) for
+ * saved queries. Created on the first pull, readable by igw_explorer and
+ * igw_query only, replaced in full on every pull inside the caller's
+ * transaction. A changed set of columns is refused, like landing.
+ */
+async function refreshDataTable(g: pg.PoolClient, table: string, t: { columns: { name: string; type: string }[]; rows: (string | null)[][] }) {
+  if (!TABLE_NAME.test(table)) throw new RunRefused(`Invalid table name: ${table}`);
+  for (const c of t.columns) {
+    if (!TABLE_NAME.test(c.name)) throw new RunRefused(`Unsupported column name in ${table}`);
+    if (!SAFE_TYPE.test(c.type)) throw new RunRefused(`Unsupported column type in ${table}.${c.name}`);
+  }
+  const target = `data.${q(table)}`;
+  const existing = await g.query<{ name: string; type: string }>(
+    `SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a
+      WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
+    [`data.${table}`],
+  );
+  if (existing.rows.length === 0) {
+    await g.query(`CREATE TABLE ${target} (${t.columns.map((c) => `${q(c.name)} ${c.type}`).join(', ')})`);
+    await g.query(`GRANT SELECT ON ${target} TO igw_explorer, igw_query`);
+  } else if (JSON.stringify(existing.rows) !== JSON.stringify(t.columns.map((c) => ({ name: c.name, type: c.type })))) {
+    throw new RunRefused(`The columns of ${table} changed since the last pull. Saved queries depend on them, so an admin must review before it can be refreshed.`);
+  }
+  await g.query(`TRUNCATE ${target}`);
+  const names = t.columns.map((c) => q(c.name)).join(', ');
+  const per = Math.max(1, Math.min(2000, Math.floor(30_000 / Math.max(1, t.columns.length))));
+  for (let i = 0; i < t.rows.length; i += per) {
+    const params: unknown[] = [];
+    const tuples = t.rows.slice(i, i + per).map((r) => `(${r.map((v) => `$${params.push(v)}`).join(', ')})`);
+    await g.query(`INSERT INTO ${target} (${names}) VALUES ${tuples.join(', ')}`, params);
+  }
 }

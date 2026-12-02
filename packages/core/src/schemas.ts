@@ -3,13 +3,16 @@
  * (forms and types), ADR-0006. Browser-safe: imports zod only.
  */
 import { z } from 'zod';
+import { PARAM_TYPES, QUERY_CODE } from './saved-query';
+
+export * from './saved-query';
 
 const printable = /^[^\p{Cc}\p{Cf}]*$/u;
 const text = (max: number) => z.string().trim().max(max).regex(printable, 'Contains control characters');
 
 export const ENVIRONMENTS = ['dev', 'prod'] as const;
 export const EXPIRY_DAYS = [30, 60, 90] as const;
-export const SCOPE_PATTERN = /^read:dataset\.[a-z][a-z0-9_]{0,62}$/;
+export const SCOPE_PATTERN = /^read:(dataset|query)\.[a-z][a-z0-9_]{0,62}$/;
 
 export const productCreateSchema = z.object({
   name: text(100).min(1, 'Name is required'),
@@ -275,4 +278,53 @@ export interface ConnectorRun {
   rows_copied: number;
   tables_copied: { table: string; landing_table: string; rows: number }[];
   error_message: string | null;
+}
+
+/** Save (create or update) a query (Phase 7, ADR-0014). Sample values are only used to test-run it. */
+export const savedQuerySaveSchema = z.object({
+  name: text(120).min(1, 'Give the query a name'),
+  code: z.string().regex(QUERY_CODE, 'Lower-case letters, digits and _; start with a letter; 3-63 characters').optional(),
+  description: text(500).default(''),
+  sql: z.string().min(1, 'Write a query').max(10_000),
+  params: z
+    .array(z.object({ name: z.string().regex(/^[a-z_][a-z0-9_]{0,40}$/), type: z.enum(PARAM_TYPES), sample: z.string().max(500) }))
+    .max(20)
+    .default([]),
+});
+export type SavedQuerySave = z.input<typeof savedQuerySaveSchema>;
+
+/** Run SQL in the editor (admin preview), with sample parameter values. */
+export const queryRunSchema = z.object({
+  sql: z.string().min(1).max(10_000),
+  params: z.array(z.object({ name: z.string().regex(/^[a-z_][a-z0-9_]{0,40}$/), type: z.enum(PARAM_TYPES), sample: z.string().max(500) })).max(20).default([]),
+});
+export type QueryRun = z.input<typeof queryRunSchema>;
+
+export interface SavedQuery {
+  code: string;
+  name: string;
+  description: string;
+  sql_text: string;
+  params: { name: string; type: string }[];
+  columns: string[];
+  product_id: string;
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  updated_at: string;
+  live_keys: number;
+  last_used_at: string | null;
+}
+
+/** A table saved queries can read, for the editor's table browser. */
+export interface QueryTable {
+  /** What to write in SQL, e.g. data.sheetttt__po_lines or curated.sales_summary */
+  sql_name: string;
+  /** What people see, e.g. "PO Lines" */
+  label: string;
+  /** Where it comes from, e.g. "Google Sheet · sheetttt" */
+  source: string;
+  row_count: number | null;
+  loaded_at: string | null;
+  columns: { name: string; type: string }[];
 }

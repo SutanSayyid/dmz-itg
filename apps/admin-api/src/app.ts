@@ -10,6 +10,7 @@ import type { OidcProvider } from './oidc';
 import { registerConnectorRoutes } from './routes/connectors';
 import { registerExploreRoutes } from './routes/explore';
 import { registerPublishRoutes } from './routes/publish';
+import { registerQueryRoutes } from './routes/queries';
 import { registerGatewayRoutes } from './routes/gateway';
 import {
   createSession,
@@ -292,6 +293,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   registerExploreRoutes(app, { pool, explorer: deps.explorer });
   registerPublishRoutes(app, { pool, puller: config.puller });
+  registerQueryRoutes(app, { pool, explorer: deps.explorer });
 
   deps.extraRoutes?.(app);
   return app;

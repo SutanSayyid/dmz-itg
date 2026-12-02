@@ -27,10 +27,14 @@ export async function startData(extraRoutes?: DataAppDeps['extraRoutes']): Promi
     dbUrl: withCredentials(testDbUrl(), TEST_DATA_ROLE, password),
   };
   const pool = new pg.Pool({ ...pgConfig(config.dbUrl), max: 4 });
+  // Saved queries run on a login that is a member of igw_query only (like igw_query_app).
+  const queryPassword = randomBytes(24).toString('base64url');
+  await ensureAppLoginRole(owner, 'igw_query_test', 'igw_query', queryPassword);
+  const queryPool = new pg.Pool({ ...pgConfig(withCredentials(testDbUrl(), 'igw_query_test', queryPassword)), max: 2 });
   const logStream = new PassThrough();
   let text = '';
   logStream.on('data', (c: Buffer) => (text += c.toString()));
-  const app = await buildDataApp({ config, pool, logStream, ...(extraRoutes ? { extraRoutes } : {}) });
+  const app = await buildDataApp({ config, pool, queryPool, logStream, ...(extraRoutes ? { extraRoutes } : {}) });
   return {
     app,
     config,
@@ -39,6 +43,7 @@ export async function startData(extraRoutes?: DataAppDeps['extraRoutes']): Promi
     close: async () => {
       await app.close();
       await pool.end();
+      await queryPool.end();
       await owner.end();
     },
   };

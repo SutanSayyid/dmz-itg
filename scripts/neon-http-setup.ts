@@ -89,6 +89,7 @@ for (const [role, group, pw] of [
   ['igw_data_app', 'igw_data', 'DATA_API_DB_PASSWORD'],
   ['igw_puller_app', 'igw_puller', 'PULLER_DB_PASSWORD'],
   ['igw_explorer_app', 'igw_explorer', 'EXPLORER_DB_PASSWORD'],
+  ['igw_query_app', 'igw_query', 'QUERY_DB_PASSWORD'],
 ] as const) {
   await ensureAppLoginRole(g, role, group, need(pw));
   console.log(`${role}: LOGIN role ready, member of ${group}`);

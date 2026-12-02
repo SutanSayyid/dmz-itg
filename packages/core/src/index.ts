@@ -12,6 +12,7 @@ export {
 } from './db/config';
 export { ensureAppLoginRole, ensureReadOnlyLogin, GROUP_ROLES, type GroupRole } from './db/roles';
 export { writeAudit, type AuditEvent } from './audit';
+export { ReadOnlyQueryError, runReadOnlySelect } from './db/read-only';
 export {
   EFFECTIVE_STATUS_SQL,
   KEY_PATTERN,

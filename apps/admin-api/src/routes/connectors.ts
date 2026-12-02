@@ -241,7 +241,17 @@ export function registerConnectorRoutes(
       return await reply.code(202).send(rows[0]);
     } catch (err) {
       if ((err as { code?: string }).code === '23505') {
-        return sendError(reply, request, 409, 'run_pending', 'A run is already queued or running for this connector.');
+        // A run is already queued: start it now instead of waiting for the next wake-up.
+        const queued = await pool.query<Row>(`SELECT ${RUN_COLUMNS} FROM connector_runs WHERE connector_id = $1 AND status = 'queued'`, [request.params.id]);
+        if (queued.rows[0]) {
+          await writeAudit(pool, {
+            actorType: 'admin', actorId: actor(request), action: 'connector.run_started', targetType: 'connector', targetId: request.params.id, ip: request.ip,
+            details: { product_id: conn.product_id, run_id: queued.rows[0]['id'] },
+          });
+          wakePuller();
+          return await reply.code(202).send(queued.rows[0]);
+        }
+        return sendError(reply, request, 409, 'run_pending', 'A run is already running for this connector.');
       }
       throw err;
     }

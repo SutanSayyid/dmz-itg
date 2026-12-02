@@ -429,7 +429,9 @@ function RunHistory({ connector }: { connector: Connector }) {
   const { api, isAdmin } = useApp();
   const runs = useLoad(() => api.connectorRuns(connector.id), [api, connector.id]);
   const [error, setError] = useState<unknown>(null);
-  const active = (runs.data ?? []).some((r) => r.status === 'queued' || r.status === 'running');
+  const running = (runs.data ?? []).some((r) => r.status === 'running');
+  const queued = (runs.data ?? []).some((r) => r.status === 'queued');
+  const active = running || queued;
 
   // Refresh while a run is waiting or in progress; a sheet with change signals on can start a run at any moment.
   const live = connector.kind === 'google_sheet' && connector.hook !== null;
@@ -457,14 +459,14 @@ function RunHistory({ connector }: { connector: Connector }) {
         {isAdmin && (
           <Button
             variant="advance"
-            disabled={active}
+            disabled={running}
             onClick={() => {
               setError(null);
               api.runConnector(connector.id).then(runs.reload, setError);
             }}
           >
             <Play />
-            {active ? 'Run in progress' : 'Run now'}
+            {running ? 'Run in progress' : queued ? 'Start queued run' : 'Run now'}
           </Button>
         )}
       </CardHeader>

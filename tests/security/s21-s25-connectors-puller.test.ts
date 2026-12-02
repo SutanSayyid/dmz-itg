@@ -117,10 +117,18 @@ describe('connectors and puller', () => {
       expect((await call(h, viewer, 'PUT', `/api/products/${p.id}/connector`, { host: 'x' })).statusCode).toBe(403);
     });
 
-    it('only one queued or running run at a time', async () => {
+    it('only one queued or running run at a time; Run now on a queued run starts that same run', async () => {
       const { connector: c } = await connector(['orders']);
-      expect((await call(h, admin, 'POST', `/api/connectors/${c.id}/run`)).statusCode).toBe(202);
+      const first = await call(h, admin, 'POST', `/api/connectors/${c.id}/run`);
+      expect(first.statusCode).toBe(202);
+      const again = await call(h, admin, 'POST', `/api/connectors/${c.id}/run`);
+      expect(again.statusCode).toBe(202);
+      expect(again.json<{ id: string }>().id).toBe(first.json<{ id: string }>().id);
+      const n = await h.owner.query<{ n: number }>(`SELECT count(*)::int AS n FROM connector_runs WHERE connector_id = $1`, [c.id]);
+      expect(n.rows[0]!.n).toBe(1);
+      await h.owner.query(`UPDATE connector_runs SET status = 'running' WHERE connector_id = $1`, [c.id]);
       expect((await call(h, admin, 'POST', `/api/connectors/${c.id}/run`)).statusCode).toBe(409);
+      await h.owner.query(`UPDATE connector_runs SET status = 'failed', finished_at = now() WHERE connector_id = $1`, [c.id]);
     });
   });
 

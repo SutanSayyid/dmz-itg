@@ -53,6 +53,8 @@ Key flows:
 | datasets | Allowlist of readable datasets: curated (seeded by migration) or published by an admin (ADR-0012) | name, source_view, columns (json), description, kind, source_landing_table, column_kinds, created_by, created_at | Low |
 | landing_tables | What the puller last loaded into landing (catalog for publishing, ADR-0012) | landing_table, product_id, connector_id, source_table, columns (json), row_count, run_id, loaded_at | Low |
 | published.rows | Rows of published datasets, refreshed after each pull (ADR-0012) | dataset, row_id, data (jsonb) | As the source |
+| data.<product>__<table> | Queryable copy of each pulled table, refreshed after each pull (ADR-0014) | the source's columns and types | As the source |
+| saved_queries | Saved SQL queries, one API key set each (ADR-0014) | code, name, description, sql_text, params (json), columns (json), product_id (query client), created_by, updated_by | Medium |
 | connectors | Pull sources: PostgreSQL databases or Google Sheets (ADR-0013) | id, product_id, kind, host, port, database, username, password_encrypted (bytea), spreadsheet_id, sheet_tabs, tables (json), schedule_minutes, enabled, hook_key_id, hook_hash (HMAC), change_pending | High |
 | connector_runs | Puller history | id, connector_id, started_at, finished_at, status, rows_copied, error_message (sanitised) | Low |
 | audit_events | Append-only audit log | id, at, actor_type (admin/key/system), actor_id, action, target_type, target_id, ip, details (json, no secrets) | Medium |
@@ -70,6 +72,7 @@ Curated (MVP): a seeded synthetic view `curated.sales_summary` in the gateway DB
 | GET | /v1/health | none | Returns `{status:"ok"}` only; no version or internals |
 | GET | /v1/datasets | key | Lists datasets this key's product is scoped for |
 | GET | /v1/datasets/{name}?page_size=&cursor= | key + scope | Keyset pagination, page_size 1-500, columns from allowlist only. Filters `f.<col>=a,b`, `f.<col>.gte/lte=` (ADR-0011) |
+| GET | /v1/queries/{code}?<param>=&$top=&$skip= | key + read:query.<code> | Saved query (ADR-0014): parameter values only (typed bind parameters), read-only as igw_query, 10 s limit, $top max 1000, next link |
 | POST | /v1/hooks/sheet-change | hook token | Change signal from a Google Sheet (ADR-0013): queues one pull, returns no data; 401 for any token problem |
 | GET | /v1/datasets/{name}?group_by=&sum=&avg=&min=&max=&count=1&order_by=&limit= | key + scope | Grouped mode (ADR-0011): one response, at most 1,000 groups; columns from the allowlist only, values as bind parameters |
 
@@ -84,7 +87,8 @@ All paths below are prefixed with `/api`. `/health`; `/auth/login`, `/auth/callb
 `/datasets` (GET); `/audit` (GET, `product_id`, `limit`), `/audit.csv` (GET, Phase 5); `/overview` (GET);
 `/explore/datasets` (GET), `/explore/query` (POST, viewer+), `/explore/sql` (POST, admin only) (Phase 6, ADR-0011);
 `/landing-tables` (GET), `/datasets` (POST, publish), `/datasets/{name}/unpublish` (POST) (Phase 6b, ADR-0012);
-`/connectors/{id}/change-hook` (POST), `/connectors/{id}/change-hook/revoke` (POST), `/google/service-account` (GET) (Phase 6c, ADR-0013).
+`/connectors/{id}/change-hook` (POST), `/connectors/{id}/change-hook/revoke` (POST), `/google/service-account` (GET) (Phase 6c, ADR-0013);
+`/query-tables` (GET), `/queries` (GET, POST), `/queries/{code}` (GET, PUT), `/queries/run` (POST), `/queries/{code}/access` (POST) (Phase 7, ADR-0014).
 All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 6. API key design (ADR-0004)
@@ -113,7 +117,7 @@ All state-changing calls require role `admin` and a valid CSRF token.
 
 ## 8. Security controls (summary)
 - **Network (prod, owned by IT):** data-api behind WAF/reverse proxy in DMZ with TLS 1.2+; admin apps and gateway DB on internal network only; puller on-prem with outbound-only rules to approved product DB hosts.
-- **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, products (for rate limit and disabled check), curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at; no access to connectors or reading audit_events), `igw_puller` (SELECT connectors, products; INSERT/UPDATE connector_runs; INSERT audit_events; write landing DB), `igw_explorer` (admin Explore and SQL console: SELECT on curated.* only, ADR-0011). The four are NOLOGIN group roles created by migration; each environment creates its own LOGIN user per app as a member of exactly one of them, so no password is in the repo. No app uses a superuser.
+- **Database roles:** `igw_admin` (admin-api), `igw_data` (data-api: SELECT on api_keys, product_scopes, datasets, products (for rate limit and disabled check), curated.*; INSERT on audit_events; UPDATE only api_keys.last_used_at; no access to connectors or reading audit_events), `igw_puller` (SELECT connectors, products; INSERT/UPDATE connector_runs; INSERT audit_events; write landing DB), `igw_explorer` (admin Explore, SQL console and query editor: SELECT on curated.* and data.*, ADR-0011/0014), `igw_query` (saved queries called with API keys: SELECT on curated.* and data.* only, ADR-0014). The five are NOLOGIN group roles created by migration; each environment creates its own LOGIN user per app as a member of exactly one of them, so no password is in the repo. No app uses a superuser.
 - **Audit integrity:** trigger raising an error on UPDATE/DELETE of audit_events; no role except the DB owner may alter it; prod: ship audit to IT's log platform.
 - **HTTP:** helmet security headers (CSP `default-src 'self'`, frame-ancestors none, HSTS in prod), no CORS anywhere: admin-api is same-origin with admin-web (ADR-0008) and state-changing calls require Origin = ADMIN_ALLOWED_ORIGIN plus a CSRF token; data-api is server-to-server, 1 MB body limit, 10 s timeout.
 - **Secrets:** .env locally, secret store in prod; pepper and encryption key rotated yearly or on suspicion (procedure in RUNBOOK).

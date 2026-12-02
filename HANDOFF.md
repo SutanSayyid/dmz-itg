@@ -1,55 +1,55 @@
-# Handoff   2026-12-01   by builder (+ Claude)
+# Handoff   2026-12-02   by builder (+ Claude)
 
 ## Goal of this session
-1. Fix cloud sign-in.
-2. Publish pulled data as datasets (6b).
-3. Take in an actively edited Google Sheet with updates on every edit (6c).
+1. Make Google Sheet updates fast and reliable.
+2. Replace the disconnected "publish → grant → key" flow with one place: write a query, save it, and give it its own API key (like SAP Business One Service Layer SQL queries).
 
 ## Done
-- **Sign-in (live):**
-  - The token exchange now uses `client_secret_basic`, which Neon Auth requires.
-  - If the ID token lacks the email claims, they are read from the UserInfo endpoint (subject must match); `email_verified` sent as the string "true" is accepted.
-  - Your email is set in `ROLE_ADMIN_EMAILS` on Vercel.
-  - Refused sign-ins record which check failed: claim names and types only, never values.
-- **6b, publish pulled tables (ADR-0012), live:** Datasets → Publish pulled table. Live-tested on Vercel + Neon.
-- **6c, Google Sheets (ADR-0013), live except the Google credential:**
-  - **Connection:** product → Data pull → **Google Sheet**: sheet link + tab names. Read-only via a Google service account; row 1 = column names; values land as text.
-  - **"Update on every edit":** shows a one-time Apps Script to paste into the sheet. On each edit it sends a "changed" signal (no data) to `/v1/hooks/sheet-change`, and the gateway pulls the sheet. Edits made during a pull trigger exactly one more pull.
-  - **Types:** when publishing, sheet columns can be set to numeric, date, boolean and so on. A pull that meets a bad value fails, names the row and column, and keeps the previous rows served.
-  - **Live test on Vercel:** sheet connector saved → hook created → simulated edit accepted (202) → the data service woke the puller → the run started "by sheet-change". It stopped at "Google Sheets is not configured", as expected until the credential is added. A wrong token gets 401; the token is never returned again.
-- 159 tests passing locally (Docker), plus lint, type checks and build.
+- **Google service account live:** `testing-dmz@testing-dmz.iam.gserviceaccount.com`, key stored on Vercel as a Sensitive variable. Your "PO Lines" sheet (29,099 rows) pulls successfully.
+- **Speed and reliability (live):**
+  - The apps run in Vercel's Singapore region, next to Neon: a 29k-row sheet pull dropped from about 50 s to **5.5 s**.
+  - Bigger insert batches.
+  - Follow-up pulls (edits during a pull) always run.
+  - Run now starts an already-queued run.
+  - Runs stuck "running" for 10 minutes are failed so they can't block a sheet.
+- **Phase 7, saved queries (ADR-0014), live:**
+  - **Queries page:** a table browser (every pulled table, all columns, by its real name and source), an SQL editor, `:parameters` as typed inputs, Run, results, Save.
+  - **API access on each saved query:**
+    - Create keys (one set per query), shown once with the ready URL and examples (curl, JavaScript, Python, Excel/Power BI). Revoke keys.
+    - Turn access off (typed code).
+  - **API:** `GET /v1/queries/{code}?param=…&$top=&$skip=`. Values only, typed bind parameters, read-only, 10 s limit, paged with `next`.
+  - **Live check:** save → key → 200 with rows in about 0.4 s; a bad value or unknown parameter gets 400; the key reads no dataset (403); access off gets 401.
+- **Wording and design fixes:**
+  - Navigation: Queries / Apps & sources / Datasets.
+  - The "Data access" tab explains itself.
+  - The run history says who or what started a run.
+  - New sign-ins are recorded by email, not account id.
+  - Dark scrollbars in dark mode; Select all in the publish dialog; nothing scrolls sideways on a phone.
+- 172 tests passing locally (Docker); lint, type checks, build and preview build clean.
 
 ## Not done / in progress
-- **Google credential (you, see below):** without it, sheet pulls fail with a clear message.
-- Scheduled (fallback) pulls don't fire on their own on Vercel; only Run now, publishing and sheet signals wake the puller. Needs Vercel Cron or Schedules (Hobby: legacy cron once a day; Schedules every 15 minutes, per Vercel's docs, needs verification).
-- The "No access" page still mentions groups in email-list mode (wording only).
-- Phase 5 (overview counts, CSV export, CI, review pack). .env.example is still blocked by the deny rule; it needs EXPLORER_DB_PASSWORD, GOOGLE_SERVICE_ACCOUNT_JSON, GOOGLE_SERVICE_ACCOUNT_EMAIL and DATA_API_PUBLIC_URL added.
+- **Your sheet isn't in the Queries table list yet:** the queryable copy (`data.sheetttt__po_lines`) is made on its next pull. Edit a cell or click Run now once.
+- A smoke-test query "Smoke revenue by region" (synthetic, access off) is in the Queries list. Deleting queries isn't built yet; turning access off is.
+- Sheet columns are text in queries: cast in SQL (`line_total::numeric`, `to_date(po_date, 'DD/MM/YYYY')`). A per-column type setting is a candidate follow-up.
+- Scheduled pulls still don't fire on their own on Vercel (edits and Run now do).
+- Phase 5 (overview counts, CSV export, CI, review pack). .env.example is still blocked by the deny rule; it needs EXPLORER_DB_PASSWORD, QUERY_DB_PASSWORD, GOOGLE_SERVICE_ACCOUNT_JSON, GOOGLE_SERVICE_ACCOUNT_EMAIL and DATA_API_PUBLIC_URL added.
 
 ## Decisions made (and why)
-- Instant updates via a change signal, not data push: data still only moves by pull. Recorded as an exception to ADR-0005 in ADR-0013, for IT security.
-- No Google SDK: Node's crypto signs the service-account assertion. No new dependencies.
-- The data API role gets exactly one new right: EXECUTE on `connector_change_ping()`. It still cannot read connectors.
+- **Key per saved query** (your choice). Each query gets a hidden "query client" product, so every existing key safeguard (show once, hash, rotation, cap, expiry, rate limit, audit) applies unchanged.
+- **Exact results, flexible values:** the saved SQL decides the result; the app only fills declared parameters and pages through.
+- **A separate database login for API queries** (`igw_query_app`): it can read curated and pulled data only.
+- Pulled data is copied once more into `data.*` for querying (ADR-0014 lists the trade-off).
+- No new dependencies.
 
 ## Broken or risky right now
-- Everything sheet-related is untested against real Google until the service account exists. The reader is tested against a stand-in Google that checks the signed request.
-- The hook token sits in the sheet's script, visible to the sheet's editors. It can only trigger a re-read of that sheet.
-- Neon Auth and Google sign-in use shared development apps; production needs company-owned ones.
+- Whoever saves a query decides what its key exposes; leave personal data out unless every holder of that key may see it.
+- Changing a saved query changes what existing keys get from the next call (audited, not versioned).
+- The Google service-account key passed through the chat session; rotate it before any production use.
 
 ## Next steps (in order)
-1. You: create the Google service account and add it to Vercel (below), then redeploy.
-2. You: on a product, Data pull → Google Sheet → paste the link and tabs → Save → Run now. Expect "Succeeded".
-3. You: "Turn on" under Update on every edit → paste the script into the sheet (Extensions → Apps Script) → run `igwInstall` once → edit a cell. A run "by sheet-change" should appear within seconds.
-4. Datasets → Publish pulled table → pick the sheet's table and set column types → grant to a product → generate a key → use the URL Explore shows.
-5. Me: scheduler on Vercel, the "No access" wording, then Phase 5.
-
-## Google service account (once, about 10 minutes)
-1. console.cloud.google.com → create (or pick) a project → APIs & Services → enable **Google Sheets API**.
-2. IAM & Admin → Service accounts → Create (no roles needed) → Keys → Add key → **JSON** → download.
-3. Vercel → dmz-itg → Settings → Environment Variables (Production and Preview):
-   - `GOOGLE_SERVICE_ACCOUNT_JSON`: the whole file contents, **Sensitive**.
-   - `GOOGLE_SERVICE_ACCOUNT_EMAIL`: the account's email, for example `igw-reader@<project>.iam.gserviceaccount.com`.
-4. Redeploy. Share each sheet with that email as **Viewer**.
-Do not paste the key into chat or commit it.
+1. You: edit a cell in the sheet (or Run now), then go to **Queries → New query** and click **PO Lines** in the table list.
+2. You: write the query your dashboard needs, Run, Save, then **Create API key** and paste the example into your app.
+3. Me, if you want: a per-column type setting for sheet columns, deleting queries, and a scheduler on Vercel.
 
 ## Commands to verify the current state
 ```bash
@@ -70,7 +70,7 @@ IGW_DB_SOURCE=local npm run dev
 Neon from a machine without port 5432: `npm run neon:setup`.
 
 ## Questions for a human
-- IT security: may the DMZ data API accept sheet change signals (`/v1/hooks/sheet-change`) in production? (ADR-0013)
+- EA/IT security: are saved SQL queries with one key per query acceptable for production? (ADR-0014; also ADR-0011 to 0013)
+- May the DMZ data API accept sheet change signals in production? (ADR-0013)
 - Who owns the production Google service account, and which sheets may it read?
-- Is a raw SQL console acceptable in production? (ADR-0011) May admins publish pulled data in production? (ADR-0012)
 - Confirm: is IT's on-prem Postgres only the landing zone? Which identity provider will production use?

@@ -25,7 +25,8 @@ export interface PullerDeps {
 }
 
 const MAX_ROWS_PER_TABLE = 100_000;
-const BATCH = 200;
+/** Rows per landing INSERT: as many as fit well under Postgres's 65,535 bind parameters. */
+const batchSize = (columns: number) => Math.max(1, Math.min(2000, Math.floor(30_000 / Math.max(1, columns))));
 /** Column types the puller will recreate in landing. Anything else fails the run. */
 const SAFE_TYPE =
   /^(smallint|integer|bigint|real|double precision|boolean|text|uuid|date|bytea|json|jsonb|timestamp with time zone|timestamp without time zone|time without time zone|numeric(\(\d{1,4},\d{1,4}\))?|character varying(\(\d{1,5}\))?|character(\(\d{1,5}\))?)$/;
@@ -40,8 +41,18 @@ export function productSlug(name: string): string {
 
 const q = (ident: string) => pg.escapeIdentifier(ident);
 
-/** Turn queued scheduled connectors into runs, then claim the oldest queued run. */
+/** A run still "running" after this long was cut off (e.g. a function time limit) and is failed. */
+export const STALE_RUN_MINUTES = 10;
+
+/** Fail cut-off runs, turn due scheduled connectors into runs, then claim the oldest queued run. */
 export async function claimNextRun(gateway: pg.Pool): Promise<{ runId: string; connectorId: string } | null> {
+  // A run that never finished would otherwise block its connector forever (one active run each).
+  await gateway.query(
+    `UPDATE connector_runs SET status = 'failed', finished_at = now(),
+            error_message = 'The run did not finish (stopped after ${STALE_RUN_MINUTES} minutes). Run it again; if it keeps happening, the table may be too large for one run.'
+      WHERE status = 'running' AND started_at < now() - make_interval(mins => $1)`,
+    [STALE_RUN_MINUTES],
+  );
   await gateway.query(
     `INSERT INTO connector_runs (connector_id, status, requested_by)
      SELECT c.id, 'queued', 'schedule' FROM connectors c
@@ -166,6 +177,7 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
         }
         await lc.query(`TRUNCATE public.${q(landingTable)}`);
         const names = expected.map((col) => q(col.name)).join(', ');
+        const BATCH = batchSize(expected.length);
         for (let i = 0; i < t.rows.length; i += BATCH) {
           const batch = t.rows.slice(i, i + BATCH);
           const params: unknown[] = [];
@@ -224,7 +236,7 @@ export async function executeRun(deps: PullerDeps, runId: string, connectorId: s
   }
 }
 
-const PUBLISH_BATCH = 1000;
+const PUBLISH_BATCH = 5000;
 
 /**
  * After landing is committed: record what was loaded (landing_tables), then

@@ -184,5 +184,19 @@ describe('connectors and puller', () => {
       expect(await claimNextRun(f.deps.gateway)).toBeNull(); // not due again for 5 minutes
       await h.owner.query(`UPDATE connectors SET enabled = false WHERE id = $1`, [c.id]);
     });
+
+    it('a run cut off mid-way (still "running" after 10 minutes) is failed, so it cannot block its connector', async () => {
+      const { connector: c } = await connector(['orders']);
+      const { rows } = await h.owner.query<{ id: string }>(
+        `INSERT INTO connector_runs (connector_id, status, requested_by, started_at) VALUES ($1, 'running', 'test', now() - interval '11 minutes') RETURNING id`,
+        [c.id],
+      );
+      await claimNextRun(f.deps.gateway);
+      const after = await h.owner.query<{ status: string; error_message: string }>('SELECT status, error_message FROM connector_runs WHERE id = $1', [rows[0]!.id]);
+      expect(after.rows[0]).toMatchObject({ status: 'failed' });
+      expect(after.rows[0]!.error_message).toMatch(/did not finish/);
+      // The connector can run again.
+      expect((await call(h, admin, 'POST', `/api/connectors/${c.id}/run`)).statusCode).toBe(202);
+    });
   });
 });

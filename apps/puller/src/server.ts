@@ -46,10 +46,12 @@ app.post('/internal/drain', async (request, reply) => {
   if (given.length !== secret.length || !timingSafeEqual(given, secret)) {
     return reply.code(404).send({ error: { code: 'not_found', message: 'Not found.' } });
   }
-  // Process what is queued, within the function's time budget.
+  // Process what is queued, including follow-up pulls queued by sheet edits during a run.
+  // A new run only starts in the first 2 minutes of this call, so it can finish well
+  // inside the function's time limit; anything left waits for the next wake-up.
   const started = Date.now();
   let processed = 0;
-  for (let c = await claimNextRun(deps.gateway); c; c = Date.now() - started < 45_000 ? await claimNextRun(deps.gateway) : null) {
+  for (let c = await claimNextRun(deps.gateway); c; c = Date.now() - started < 120_000 ? await claimNextRun(deps.gateway) : null) {
     await executeRun(deps, c.runId, c.connectorId);
     processed++;
   }

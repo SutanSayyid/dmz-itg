@@ -215,7 +215,8 @@ export async function buildDataApp(deps: DataAppDeps): Promise<FastifyInstance> 
       details: { result, ...(ids.product_id ? { product_id: ids.product_id } : {}) },
     });
     if (result === 'denied') return sendError(reply, request, 401, 'unauthorized', 'Missing or invalid hook token.');
-    if (result === 'queued') wakePuller();
+    // Coalesced too: the queued or follow-up pull must be picked up even if nothing else wakes the puller.
+    wakePuller();
     return reply.code(202).send({ status: result });
   });
 

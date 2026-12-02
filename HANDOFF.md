@@ -25,10 +25,17 @@
   - The run history says who or what started a run.
   - New sign-ins are recorded by email, not account id.
   - Dark scrollbars in dark mode; Select all in the publish dialog; nothing scrolls sideways on a phone.
+- **Second round from your feedback (live):**
+  - **One way to make API keys:** on a saved query. The menu is Overview / Sources / Queries & API keys / Audit log.
+  - **Older screens:** Datasets and the older product key tabs are only shown where older keys or grants exist.
+  - **Masked keys:** shown as `igw_dev_ek2S••••••••` and not selectable; the full key appears only once.
+  - **Sources list:** shows what each source is connected to and its last pull.
+  - **Pull now:** in the Queries table list for tables not yet copied for queries.
+  - **Layout and wording:** the Runs box no longer stretches; names everywhere instead of account ids.
 - 172 tests passing locally (Docker); lint, type checks, build and preview build clean.
 
 ## Not done / in progress
-- **Your sheet isn't in the Queries table list yet:** the queryable copy (`data.sheetttt__po_lines`) is made on its next pull. Edit a cell or click Run now once.
+- **Your sheet isn't queryable yet:** it shows in the Queries table list with **Pull now**. One click makes the queryable copy (`data.sheetttt__po_lines`).
 - A smoke-test query "Smoke revenue by region" (synthetic, access off) is in the Queries list. Deleting queries isn't built yet; turning access off is.
 - Sheet columns are text in queries: cast in SQL (`line_total::numeric`, `to_date(po_date, 'DD/MM/YYYY')`). A per-column type setting is a candidate follow-up.
 - Scheduled pulls still don't fire on their own on Vercel (edits and Run now do).

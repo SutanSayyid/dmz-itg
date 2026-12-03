@@ -536,6 +536,7 @@ function exampleUrl(code: string, params: { name: string; sample: string }[], wi
 function snippets(url: string, key: string, code: string, params: { name: string; sample: string }[]) {
   const pq = [...params.map((p) => `${p.name}="${p.sample || '...'}"`), '#"$top"="1000"'].join(', ');
   return {
+    Postman: `1. New request: method GET, URL:\n   ${url}\n2. Authorization tab -> Auth Type: Bearer Token\n3. Token: ${key}\n   (Do not use Auth Type "API Key": that sends the key under a different header name.)\n4. Send.`,
     curl: `curl -H "Authorization: Bearer ${key}" \\\n  "${url}"`,
     javascript: `const res = await fetch("${url}", {\n  headers: { Authorization: "Bearer ${key}" },\n});\nconst { columns, rows, next } = await res.json();`,
     python: `import requests\n\nres = requests.get(\n    "${url}",\n    headers={"Authorization": "Bearer ${key}"},\n)\nrows = res.json()["rows"]`,
@@ -572,11 +573,11 @@ function Snippets({ code, params, apiKey }: { code: string; params: { name: stri
   const url = exampleUrl(code, params);
   const s = snippets(url, apiKey, code, params);
   return (
-    <Tabs defaultValue="curl">
+    <Tabs defaultValue="Postman">
       <TabsList>
         {Object.keys(s).map((k) => (
           <TabsTrigger key={k} value={k}>
-            {k === 'curl' ? 'curl' : k === 'javascript' ? 'JavaScript' : k === 'python' ? 'Python' : k}
+            {k === 'javascript' ? 'JavaScript' : k === 'python' ? 'Python' : k}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -676,7 +677,7 @@ function ApiAccess({ query, sampleParams }: { query: Saved; sampleParams: { name
         )}
 
         <details className="group min-w-0">
-          <summary className="cursor-pointer text-[13px] font-medium text-ink">Code examples (curl, JavaScript, Python, Excel / Power BI)</summary>
+          <summary className="cursor-pointer text-[13px] font-medium text-ink">How to call it (Postman, curl, JavaScript, Python, Excel / Power BI)</summary>
           <div className="pt-3">
             <Snippets code={query.code} params={params} apiKey="YOUR_KEY" />
           </div>
